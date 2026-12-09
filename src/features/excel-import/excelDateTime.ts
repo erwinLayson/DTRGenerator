@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx'
 import type { AttendancePeriod } from '../../types/index.ts'
 
 export type DateParseResult =
@@ -75,21 +74,50 @@ function formatTimeFromSeconds(totalSeconds: number): {
   }
 }
 
+const MS_PER_DAY = 86400000
+const EXCEL_1900_EPOCH_BEFORE_BUG = Date.UTC(1899, 11, 31)
+const EXCEL_1900_EPOCH_AFTER_BUG = Date.UTC(1899, 11, 30)
+const EXCEL_1904_EPOCH = Date.UTC(1904, 0, 1)
+
 function parseExcelSerialDate(serial: number, date1904: boolean): DateParseResult {
   if (!Number.isFinite(serial) || serial < 0 || serial > 2958465) {
     return { ok: false, reason: `Excel serial "${serial}" is out of valid date range.` }
   }
 
-  const adjustedSerial = date1904 ? serial + 1462 : serial
-  const parsed = XLSX.SSF.parse_date_code(adjustedSerial)
-  if (!parsed || !isValidCalendarDate(parsed.y, parsed.m, parsed.d)) {
+  // Separate day integer and fractional time carefully to avoid midnight rounding carry bugs
+  let dayPart = Math.floor(serial)
+  let totalSeconds = Math.round((serial - dayPart) * 86400)
+  if (totalSeconds >= 86400) {
+    dayPart += 1
+    totalSeconds -= 86400
+  }
+
+  let utcMs: number
+  if (date1904) {
+    utcMs = EXCEL_1904_EPOCH + dayPart * MS_PER_DAY
+  } else {
+    if (dayPart === 60) {
+      return {
+        ok: false,
+        reason: 'Excel serial "60" corresponds to non-existent 1900-02-29.',
+      }
+    }
+    utcMs =
+      (dayPart < 60 ? EXCEL_1900_EPOCH_BEFORE_BUG : EXCEL_1900_EPOCH_AFTER_BUG) +
+      dayPart * MS_PER_DAY
+  }
+
+  const utcDate = new Date(utcMs)
+  const year = utcDate.getUTCFullYear()
+  const month = utcDate.getUTCMonth() + 1
+  const day = utcDate.getUTCDate()
+
+  if (!isValidCalendarDate(year, month, day)) {
     return { ok: false, reason: `Excel serial "${serial}" could not be converted to a valid date.` }
   }
 
-  const date = formatDateParts(parsed.y, parsed.m, parsed.d)
-  const fraction = serial - Math.floor(serial)
-  if (fraction > 0.00001) {
-    const totalSeconds = Math.round(fraction * 86400)
+  const date = formatDateParts(year, month, day)
+  if (totalSeconds > 0) {
     const { time } = formatTimeFromSeconds(totalSeconds)
     return { ok: true, date, embeddedTime: time }
   }
