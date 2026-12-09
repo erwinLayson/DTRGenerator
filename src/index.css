@@ -84,7 +84,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Print baseline: hide app chrome when printing */
+/* Print baseline: preserve Letter paper dimensions and hide app chrome */
+@page {
+  size: letter portrait;
+  margin: 0.4in;
+}
+
 @media print {
   body {
     background-color: #ffffff !important;
@@ -94,5 +99,10 @@
   .no-print,
   [data-print-hidden="true"] {
     display: none !important;
+  }
+
+  .csc-form-48-sheet {
+    page-break-after: always;
+    break-after: page;
   }
 }

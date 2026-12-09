@@ -17,6 +17,10 @@ import {
   parseExcelWorkbook,
   validateExcelFile,
 } from '../src/features/excel-import/excelParser.ts'
+import {
+  buildExcelTemplateBlob,
+  EXCEL_TEMPLATE_SPECS,
+} from '../src/features/excel-import/excelTemplates.ts'
 
 test('normalizeExcelDate handles Excel serials, 1904 dates, and string formats', () => {
   const serial = normalizeExcelDate(46365)
@@ -162,4 +166,20 @@ test('parseExcelWorkbook and extractWorkbookAttendanceRows preserve invalid rows
   assert.equal(multiRes.rawRows[2].status, 'valid')
   assert.equal(multiRes.rawRows[2].slots?.timeIn, '08:00')
   assert.equal(multiRes.rawRows[2].slots?.timeOut, '17:00')
+})
+
+test('buildExcelTemplateBlob generates valid .xlsx templates that parse without errors', async () => {
+  for (const spec of EXCEL_TEMPLATE_SPECS) {
+    const { blob, fileName } = buildExcelTemplateBlob(spec.id)
+    assert.equal(fileName, spec.fileName)
+    const buffer = await blob.arrayBuffer()
+    const file = new File([buffer], fileName, {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    const parsed = await parseExcelWorkbook(file)
+    const extracted = extractWorkbookAttendanceRows([parsed])
+    assert.equal(extracted.importIssues.length, 0)
+    assert.equal(extracted.rawRows.length, spec.sampleRows.length)
+    assert.ok(extracted.rawRows.every((row) => row.status === 'valid'))
+  }
 })

@@ -1,6 +1,7 @@
 import {
   applyManualRecordCorrection,
   buildEmployeesFromWorkbooks,
+  buildSourceRecordsFromGenericRows,
   extractAvailableMonths,
 } from '../../features/attendance/attendanceProcessing.ts'
 import {
@@ -123,7 +124,7 @@ export function createInitialAppState(): AppState {
     sourceAttendanceRecords: [],
     attendanceRecords: [],
     transformationConfig: {
-      mode: 'preserve_only',
+      mode: 'split_with_lunch',
       lunchStart: '12:00',
       lunchEnd: '13:00',
     },
@@ -152,9 +153,15 @@ function rebuildDerivedState(
 ): AppState {
   const { rawRows, importIssues: genericIssues } = extractWorkbookAttendanceRows(nextWorkbooks)
   const combinedIssues = [...sksuIssues, ...genericIssues]
+  const sksuOnlySourceRecords = nextSourceRecords.filter(
+    (rec) => !rec.id.startsWith('generic-src-'),
+  )
+  const genericSourceRecords = buildSourceRecordsFromGenericRows(rawRows, nextSourceRecords)
+  const mergedSourceRecords = [...sksuOnlySourceRecords, ...genericSourceRecords]
+
   const nextEmployees = buildEmployeesFromWorkbooks(
     nextWorkbooks,
-    nextSourceRecords,
+    mergedSourceRecords,
     rawRows,
     state.employees,
   )
@@ -163,14 +170,19 @@ function rebuildDerivedState(
     ? state.selectedEmployeeId
     : (nextEmployees[0]?.id ?? null)
 
-  const months = extractAvailableMonths(nextSourceRecords)
-  const hasCurrentMonth = months.some(
-    (m) => m.year === state.dtrPeriod.year && m.month === state.dtrPeriod.month,
+  const loggedRecordsForSelected = mergedSourceRecords.filter(
+    (rec) => rec.employeeId === selectedEmployeeId && rec.status !== 'empty',
+  )
+  const months = extractAvailableMonths(
+    loggedRecordsForSelected.length > 0 ? loggedRecordsForSelected : mergedSourceRecords,
+  )
+  const hasLogsInCurrentMonth = loggedRecordsForSelected.some(
+    (rec) => rec.year === state.dtrPeriod.year && rec.month === state.dtrPeriod.month,
   )
   const nextDtrPeriod =
-    hasCurrentMonth || months.length === 0
+    hasLogsInCurrentMonth || months.length === 0
       ? state.dtrPeriod
-      : { year: months[0].year, month: months[0].month }
+      : { year: months[months.length - 1].year, month: months[months.length - 1].month }
 
   return {
     ...state,
@@ -178,7 +190,7 @@ function rebuildDerivedState(
     activeWorkbookId: nextActiveId,
     rawRows,
     importIssues: combinedIssues,
-    sourceAttendanceRecords: nextSourceRecords,
+    sourceAttendanceRecords: mergedSourceRecords,
     employees: nextEmployees,
     selectedEmployeeId,
     dtrPeriod: nextDtrPeriod,

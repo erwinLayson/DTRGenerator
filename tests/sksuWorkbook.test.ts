@@ -388,8 +388,11 @@ test('SKSU Internship.xlsx extracts all 4 employees, multi-month attendance, inc
     lunchStart: '12:00',
     lunchEnd: '13:00',
   })
-  // 1:00 PM - 5:00 PM cannot be split across morning + afternoon reliably
-  assert.equal(splitRes.isReliable, false)
+  // 1:00 PM - 5:00 PM maps cleanly to PM-only slots without fabricating AM entries
+  assert.equal(splitRes.isReliable, true)
+  assert.equal(splitRes.amArrival, undefined)
+  assert.equal(splitRes.pmArrival, '13:00')
+  assert.equal(splitRes.pmDeparture, '17:00')
 
   const afternoonRes = evaluateCscTransformation(gelbolingoDec9, {
     mode: 'afternoon_only',
