@@ -1,0 +1,354 @@
+import {
+  ArrowRight,
+  CheckCircle2,
+  FileSpreadsheet,
+  Info,
+  Trash2,
+  Upload,
+} from 'lucide-react'
+import { useCallback, useId, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  ErrorState,
+  LoadingState,
+  PageHeader,
+} from '../../components/ui/index.ts'
+import { useAppState } from '../../hooks/useAppState.ts'
+import { useToast } from '../../hooks/useToast.ts'
+import { formatFileSize, formatTimestamp } from '../../utils/format.ts'
+import { parseExcelWorkbook, validateExcelFile } from './excelParser.ts'
+
+export function UploadExcelPage() {
+  const { state, dispatch } = useAppState()
+  const { showToast } = useToast()
+  const navigate = useNavigate()
+
+  const fileInputId = useId()
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const [isDragging, setIsDragging] = useState(false)
+  const [isParsing, setIsParsing] = useState(false)
+  const [parsingFileName, setParsingFileName] = useState<string | null>(null)
+  const [uploadErrors, setUploadErrors] = useState<string[]>([])
+
+  const processFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList)
+      if (files.length === 0) return
+
+      setUploadErrors([])
+      setIsParsing(true)
+      const errors: string[] = []
+      let addedCount = 0
+
+      for (const file of files) {
+        const validation = validateExcelFile(file)
+        if (!validation.ok) {
+          if (validation.error) errors.push(validation.error)
+          continue
+        }
+
+        if (validation.warning) {
+          showToast({
+            title: 'Large workbook detected',
+            description: validation.warning,
+            variant: 'warning',
+          })
+        }
+
+        setParsingFileName(file.name)
+        try {
+          const parsedWorkbook = await parseExcelWorkbook(file)
+          dispatch({ type: 'ADD_WORKBOOK', payload: parsedWorkbook })
+          addedCount += 1
+        } catch (error) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : `An unexpected error occurred while reading "${file.name}".`
+          errors.push(message)
+        }
+      }
+
+      setIsParsing(false)
+      setParsingFileName(null)
+      setUploadErrors(errors)
+
+      if (addedCount > 0) {
+        showToast({
+          title: `${addedCount} workbook${addedCount > 1 ? 's' : ''} imported`,
+          description: 'Review detected columns and normalized dates in Imported Data.',
+          variant: 'success',
+        })
+      } else if (errors.length > 0) {
+        showToast({
+          title: 'Excel import failed',
+          description: errors[0],
+          variant: 'error',
+        })
+      }
+    },
+    [dispatch, showToast],
+  )
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files && event.target.files.length > 0) {
+      void processFiles(event.target.files)
+    }
+    event.target.value = ''
+  }
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!isDragging) setIsDragging(true)
+  }
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
+    setIsDragging(false)
+  }
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setIsDragging(false)
+    if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+      void processFiles(event.dataTransfer.files)
+    }
+  }
+
+  const handleRemoveWorkbook = (workbookId: string, fileName: string) => {
+    dispatch({ type: 'REMOVE_WORKBOOK', payload: workbookId })
+    showToast({
+      title: 'Workbook removed',
+      description: `"${fileName}" was cleared from browser memory.`,
+      variant: 'info',
+    })
+  }
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Upload Excel"
+        description="Select or drop .xlsx / .xls attendance workbooks. All parsing happens locally in your browser memory."
+        actions={
+          state.workbooks.length > 0 ? (
+            <Link to="/imported-data">
+              <Button variant="primary">
+                Review Imported Data
+                <ArrowRight className="h-4 w-4" aria-hidden={true} />
+              </Button>
+            </Link>
+          ) : null
+        }
+      />
+
+      {uploadErrors.length > 0 ? (
+        <ErrorState
+          title="Could not import one or more files"
+          message="Check the details below and ensure the file is an uncorrupted .xlsx or .xls workbook containing attendance rows."
+          details={uploadErrors}
+          action={
+            <Button variant="outline" size="sm" onClick={() => setUploadErrors([])}>
+              Dismiss Error
+            </Button>
+          }
+        />
+      ) : null}
+
+      {/* Drag & Drop Upload Zone */}
+      <Card>
+        <CardContent className="p-6">
+          {isParsing ? (
+            <LoadingState
+              label={`Parsing "${parsingFileName ?? 'workbook'}"…`}
+              description="Reading worksheets, detecting headers, and normalizing Excel dates/times."
+            />
+          ) : (
+            <div
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={`flex flex-col items-center justify-center rounded-md border-2 border-dashed px-6 py-12 text-center transition-colors ${
+                isDragging
+                  ? 'border-slate-900 bg-slate-100/80'
+                  : 'border-slate-300 bg-slate-50/50 hover:border-slate-400'
+              }`}
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 shadow-2xs">
+                <Upload className="h-5 w-5" aria-hidden={true} />
+              </div>
+
+              <h2 className="mt-4 text-base font-semibold text-slate-900">
+                Drop Excel attendance files here
+              </h2>
+              <p className="mt-1 max-w-md text-sm text-slate-600">
+                Supports <code className="rounded bg-slate-200/70 px-1 py-0.5 text-xs">.xlsx</code>{' '}
+                and <code className="rounded bg-slate-200/70 px-1 py-0.5 text-xs">.xls</code>{' '}
+                workbooks, single or multiple worksheets, and mixed biometric or summary formats.
+              </p>
+
+              <input
+                ref={fileInputRef}
+                id={fileInputId}
+                type="file"
+                accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                multiple
+                onChange={handleFileInputChange}
+                className="visually-hidden"
+              />
+
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                <Button
+                  variant="primary"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <FileSpreadsheet className="h-4 w-4" aria-hidden={true} />
+                  Browse Excel Files
+                </Button>
+                <span className="text-xs text-slate-500">or drag &amp; drop multiple files</span>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Loaded Workbooks List */}
+      {state.workbooks.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle>Loaded Workbooks ({state.workbooks.length})</CardTitle>
+                <CardDescription>
+                  Select a workbook to inspect its worksheets, adjust column mappings, or review
+                  flagged rows.
+                </CardDescription>
+              </div>
+              <Link to="/imported-data">
+                <Button variant="outline" size="sm">
+                  Open Mapping &amp; Preview
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden={true} />
+                </Button>
+              </Link>
+            </div>
+          </CardHeader>
+          <CardContent className="divide-y divide-slate-200 p-0">
+            {state.workbooks.map((workbook) => {
+              const nonEmptyCount = workbook.sheetNames.filter(
+                (name) => !workbook.sheets[name]?.isEmpty,
+              ).length
+              const fileRows = state.rawRows.filter((row) => row.fileId === workbook.id)
+              const validCount = fileRows.filter((row) => row.status === 'valid').length
+              const invalidCount = fileRows.filter((row) => row.status === 'invalid').length
+
+              return (
+                <div
+                  key={workbook.id}
+                  className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-700">
+                      <FileSpreadsheet className="h-4 w-4" aria-hidden={true} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {workbook.fileName}
+                        </p>
+                        <Badge variant="neutral">{formatFileSize(workbook.fileSize)}</Badge>
+                        {workbook.date1904 ? (
+                          <Badge variant="info">1904 Date System</Badge>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-600">
+                        {nonEmptyCount} of {workbook.sheetNames.length} worksheet(s) with data •
+                        Uploaded {formatTimestamp(workbook.uploadedAt)}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Badge variant="success">
+                          <CheckCircle2 className="h-3 w-3" aria-hidden={true} />
+                          {validCount} valid row(s)
+                        </Badge>
+                        {invalidCount > 0 ? (
+                          <Badge variant="warning">{invalidCount} flagged row(s)</Badge>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        dispatch({ type: 'SET_ACTIVE_WORKBOOK', payload: workbook.id })
+                        navigate('/imported-data')
+                      }}
+                    >
+                      Inspect &amp; Map
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Remove ${workbook.fileName}`}
+                      onClick={() => handleRemoveWorkbook(workbook.id, workbook.fileName)}
+                      className="text-red-700 hover:bg-red-50 hover:text-red-800"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden={true} />
+                      Remove
+                    </Button>
+                  </div>
+                </div>
+              )
+            })}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {/* Guidance Cards */}
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <FileSpreadsheet className="h-4 w-4 text-slate-600" aria-hidden={true} />
+              <CardTitle>Supported Layouts</CardTitle>
+            </div>
+            <CardDescription>Flexible column detection across common HR/biometric files</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs text-slate-600">
+            <p>• Biometric logs with combined Date/Time timestamps and In/Out state</p>
+            <p>• Daily sheets with separate Date, Time In, and Time Out columns</p>
+            <p>• 4-slot DTR sheets with AM In, AM Out, PM In, and PM Out columns</p>
+            <p>• Multi-tab workbooks where each worksheet represents one employee</p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Info className="h-4 w-4 text-slate-600" aria-hidden={true} />
+              <CardTitle>Zero Silent Drops</CardTitle>
+            </div>
+            <CardDescription>Transparent import diagnostics for every row</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-xs text-slate-600">
+            <p>• Excel date serials (including 1900 &amp; 1904 systems) and fractional times are normalized</p>
+            <p>• Rows with invalid dates, malformed times, or missing IDs are flagged with exact reasons</p>
+            <p>• Raw cell values stay intact for manual inspection and mapping adjustments</p>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  )
+}
