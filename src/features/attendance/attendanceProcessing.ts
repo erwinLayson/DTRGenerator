@@ -206,34 +206,55 @@ export function buildEmployeesFromWorkbooks(
 
     const existing = employeesMap.get(key)
     const previous = existingById.get(key)
+    const empRecords = groupedSource[key] ?? []
     const year = row.normalizedDate ? Number(row.normalizedDate.slice(0, 4)) : undefined
     const month = row.normalizedDate ? Number(row.normalizedDate.slice(5, 7)) : undefined
 
     if (!existing) {
-      employeesMap.set(key, {
-        id: key,
-        code: previous?.code ?? row.employeeCode ?? 'N/A',
-        name: previous?.name ?? row.employeeName ?? row.employeeCode ?? 'Unnamed Employee',
-        department: previous?.department ?? row.department,
-        availableMonths:
-          year && month
-            ? [
-                {
-                  year,
-                  month,
-                  key: `${year}-${String(month).padStart(2, '0')}`,
-                  label: formatMonthLabel(year, month),
-                },
-              ]
-            : [],
-        recordCount: 1,
-        completeCount: 1,
-        incompleteCount: 0,
-        emptyCount: 0,
-        flaggedCount: 0,
-        totalWorkedHours: 0,
-      })
-    } else {
+      if (empRecords.length > 0) {
+        const stats = computeAttendanceSummary(empRecords)
+        const availableMonths = extractAvailableMonths(empRecords)
+        employeesMap.set(key, {
+          id: key,
+          code: previous?.code ?? row.employeeCode ?? 'N/A',
+          name: previous?.name ?? row.employeeName ?? row.employeeCode ?? 'Unnamed Employee',
+          department: previous?.department ?? row.department,
+          position: previous?.position,
+          customSchedule: previous?.customSchedule,
+          availableMonths,
+          recordCount: stats.loggedDays,
+          completeCount: stats.completeDays,
+          incompleteCount: stats.incompleteDays + stats.invalidDays,
+          emptyCount: stats.emptyDays,
+          flaggedCount: stats.flaggedDays,
+          totalWorkedHours: stats.totalWorkedHours,
+        })
+      } else {
+        employeesMap.set(key, {
+          id: key,
+          code: previous?.code ?? row.employeeCode ?? 'N/A',
+          name: previous?.name ?? row.employeeName ?? row.employeeCode ?? 'Unnamed Employee',
+          department: previous?.department ?? row.department,
+          availableMonths:
+            year && month
+              ? [
+                  {
+                    year,
+                    month,
+                    key: `${year}-${String(month).padStart(2, '0')}`,
+                    label: formatMonthLabel(year, month),
+                  },
+                ]
+              : [],
+          recordCount: 1,
+          completeCount: 1,
+          incompleteCount: 0,
+          emptyCount: 0,
+          flaggedCount: 0,
+          totalWorkedHours: 0,
+        })
+      }
+    } else if (empRecords.length === 0) {
       existing.recordCount += 1
       existing.completeCount += 1
       if (year && month) {
@@ -523,11 +544,31 @@ export function evaluateCscTransformation(
           message: `Split using configured lunch break (${config.lunchStart}–${config.lunchEnd}).`,
         }
       }
+      if (outMin <= lunchEndMin) {
+        return {
+          amArrival: timeIn,
+          amDeparture: timeOut,
+          isReliable: true,
+          isEmpty: false,
+          needsReview: false,
+          message: 'Morning-only shift mapped to AM Arrival / Departure.',
+        }
+      }
+      if (inMin >= lunchStartMin) {
+        return {
+          pmArrival: timeIn,
+          pmDeparture: timeOut,
+          isReliable: true,
+          isEmpty: false,
+          needsReview: false,
+          message: 'Afternoon-only shift mapped to PM Arrival / Departure.',
+        }
+      }
       return {
         isReliable: false,
         isEmpty: false,
         needsReview: true,
-        message: `Shift (${timeIn}–${timeOut}) does not span lunch (${config.lunchStart}–${config.lunchEnd}); cannot split into full AM/PM reliably without manual review.`,
+        message: `Shift (${timeIn}–${timeOut}) overlaps lunch (${config.lunchStart}–${config.lunchEnd}); verify AM/PM split manually.`,
       }
 
     case 'morning_only':
@@ -566,4 +607,149 @@ export function evaluateCscTransformation(
         message: `Arrival (${timeIn}) starts in morning; verify AM/PM split manually.`,
       }
   }
+}
+
+const WEEKDAY_NAMES_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/**
+ * Converts generic (non-SKSU) RawAttendanceRow entries into AttendanceSourceRecord[]
+ * so generic workbooks flow into AttendanceRecordsPage and CSC Form No. 48 preview/export.
+ */
+export function buildSourceRecordsFromGenericRows(
+  rawRows: RawAttendanceRow[],
+  existingSourceRecords: AttendanceSourceRecord[] = [],
+): AttendanceSourceRecord[] {
+  const existingEditedById = new Map<string, AttendanceSourceRecord>()
+  for (const rec of existingSourceRecords) {
+    if (rec.id.startsWith('generic-src-') && rec.isManuallyEdited) {
+      existingEditedById.set(rec.id, rec)
+    }
+  }
+
+  const grouped = new Map<string, RawAttendanceRow[]>()
+  for (const row of rawRows) {
+    if (row.status !== 'valid' || !row.normalizedDate) continue
+    const empKey = row.employeeCode
+      ? `generic-${row.employeeCode.toLowerCase()}`
+      : row.employeeName
+        ? `generic-${row.employeeName.toLowerCase()}`
+        : null
+    if (!empKey) continue
+
+    const groupKey = `${row.fileId}::${empKey}::${row.normalizedDate}`
+    const list = grouped.get(groupKey)
+    if (list) {
+      list.push(row)
+    } else {
+      grouped.set(groupKey, [row])
+    }
+  }
+
+  const results: AttendanceSourceRecord[] = []
+
+  for (const [groupKey, dayRows] of grouped.entries()) {
+    const first = dayRows[0]
+    const [, empKey, date] = groupKey.split('::')
+    const id = `generic-src-${first.fileId}-${empKey}-${date}`
+
+    const preserved = existingEditedById.get(id)
+    if (preserved) {
+      results.push(preserved)
+      continue
+    }
+
+    const year = Number(date.slice(0, 4))
+    const month = Number(date.slice(5, 7))
+    const day = Number(date.slice(8, 10))
+    const utcDay = new Date(Date.UTC(year, month - 1, day)).getUTCDay()
+    const weekday = WEEKDAY_NAMES_SHORT[utcDay]
+
+    let cscSlotOverrides: CscSlotOverrides | undefined
+    let timeIn: string | undefined
+    let timeOut: string | undefined
+
+    const slotRow = dayRows.find(
+      (r) => r.slots?.amIn || r.slots?.amOut || r.slots?.pmIn || r.slots?.pmOut,
+    )
+    if (slotRow?.slots) {
+      cscSlotOverrides = {
+        amArrival: slotRow.slots.amIn,
+        amDeparture: slotRow.slots.amOut,
+        pmArrival: slotRow.slots.pmIn,
+        pmDeparture: slotRow.slots.pmOut,
+      }
+      timeIn = slotRow.slots.amIn ?? slotRow.slots.pmIn
+      timeOut = slotRow.slots.pmOut ?? slotRow.slots.amOut
+    } else {
+      const pairRow = dayRows.find((r) => r.slots?.timeIn || r.slots?.timeOut)
+      if (pairRow?.slots) {
+        timeIn = pairRow.slots.timeIn
+        timeOut = pairRow.slots.timeOut
+      } else {
+        const punches = dayRows
+          .filter((r) => r.normalizedTime)
+          .sort((a, b) => (a.normalizedTime ?? '').localeCompare(b.normalizedTime ?? ''))
+        const inPunch = punches.find((r) => r.logDirection === 'IN') ?? punches[0]
+        const outPunch =
+          [...punches].reverse().find((r) => r.logDirection === 'OUT') ??
+          (punches.length > 1 ? punches[punches.length - 1] : undefined)
+        timeIn = inPunch?.normalizedTime
+        timeOut = outPunch && outPunch.id !== inPunch?.id ? outPunch.normalizedTime : undefined
+      }
+    }
+
+    const flags: AttendanceFlag[] = []
+    const flagMessages: string[] = []
+
+    if (!timeIn) {
+      flags.push('missing_time_in')
+      flagMessages.push('Missing Time In entry.')
+    }
+    if (!timeOut) {
+      flags.push('missing_time_out')
+      flagMessages.push('Missing Time Out entry.')
+    }
+
+    let calculatedHours: number | null = null
+    if (timeIn && timeOut) {
+      const inMin = toTotalMinutes(timeIn)
+      const outMin = toTotalMinutes(timeOut)
+      if (outMin <= inMin) {
+        flags.push('negative_duration')
+        flagMessages.push('Time Out is earlier than or equal to Time In.')
+      } else {
+        calculatedHours = Number(((outMin - inMin) / 60).toFixed(2))
+      }
+    }
+
+    const hasInvalid = flags.some((f) => ['invalid_time', 'negative_duration', 'invalid_date'].includes(f))
+    const hasIncomplete = flags.some((f) => ['missing_time_in', 'missing_time_out'].includes(f))
+
+    results.push({
+      id,
+      fileId: first.fileId,
+      fileName: first.fileName,
+      sheetName: first.sheetName,
+      rowIndex: first.rowIndex,
+      employeeId: empKey,
+      employeeGroupLabel: first.employeeName ?? first.employeeCode ?? empKey,
+      date,
+      year,
+      month,
+      weekday,
+      sourceDateRaw: date,
+      sourceTimeIn: timeIn,
+      sourceTimeOut: timeOut,
+      normalizedTimeIn: timeIn,
+      normalizedTimeOut: timeOut,
+      calculatedHours,
+      cscSlotOverrides,
+      isManuallyEdited: false,
+      status: hasInvalid ? 'invalid' : hasIncomplete ? 'incomplete' : 'complete',
+      flags,
+      flagMessages,
+    })
+  }
+
+  return results
 }

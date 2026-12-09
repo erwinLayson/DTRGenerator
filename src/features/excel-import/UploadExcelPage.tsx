@@ -2,7 +2,6 @@ import {
   ArrowRight,
   CheckCircle2,
   FileSpreadsheet,
-  Info,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -23,6 +22,7 @@ import {
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
 import { formatFileSize, formatTimestamp } from '../../utils/format.ts'
+import { ImportTemplatesSection } from './ImportTemplatesSection.tsx'
 import { parseExcelWorkbookBundle, validateExcelFile } from './excelParser.ts'
 
 export function UploadExcelPage() {
@@ -346,39 +346,8 @@ export function UploadExcelPage() {
         </Card>
       ) : null}
 
-      {/* Guidance Cards */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <FileSpreadsheet className="h-4 w-4 text-slate-600" aria-hidden={true} />
-              <CardTitle>Supported Layouts</CardTitle>
-            </div>
-            <CardDescription>Flexible column detection across common HR/biometric files</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2 text-xs text-slate-600">
-            <p>• Biometric logs with combined Date/Time timestamps and In/Out state</p>
-            <p>• Daily sheets with separate Date, Time In, and Time Out columns</p>
-            <p>• 4-slot DTR sheets with AM In, AM Out, PM In, and PM Out columns</p>
-            <p>• Multi-tab workbooks where each worksheet represents one employee</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <Info className="h-4 w-4 text-slate-600" aria-hidden={true} />
-              <CardTitle>Zero Silent Drops</CardTitle>
-            </div>
-            <CardDescription>Transparent import diagnostics for every row</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2 text-xs text-slate-600">
-            <p>• Excel date serials (including 1900 &amp; 1904 systems) and fractional times are normalized</p>
-            <p>• Rows with invalid dates, malformed times, or missing IDs are flagged with exact reasons</p>
-            <p>• Raw cell values stay intact for manual inspection and mapping adjustments</p>
-          </CardContent>
-        </Card>
-      </div>
+      {/* Acceptable Excel Templates & Format Guide */}
+      <ImportTemplatesSection />
     </div>
   )
 }
