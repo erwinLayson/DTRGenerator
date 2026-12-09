@@ -23,7 +23,7 @@ import {
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
 import { formatFileSize, formatTimestamp } from '../../utils/format.ts'
-import { parseExcelWorkbook, validateExcelFile } from './excelParser.ts'
+import { parseExcelWorkbookBundle, validateExcelFile } from './excelParser.ts'
 
 export function UploadExcelPage() {
   const { state, dispatch } = useAppState()
@@ -65,8 +65,8 @@ export function UploadExcelPage() {
 
         setParsingFileName(file.name)
         try {
-          const parsedWorkbook = await parseExcelWorkbook(file)
-          dispatch({ type: 'ADD_WORKBOOK', payload: parsedWorkbook })
+          const bundle = await parseExcelWorkbookBundle(file)
+          dispatch({ type: 'ADD_WORKBOOK_BUNDLE', payload: bundle })
           addedCount += 1
         } catch (error) {
           const message =
@@ -248,9 +248,19 @@ export function UploadExcelPage() {
               const nonEmptyCount = workbook.sheetNames.filter(
                 (name) => !workbook.sheets[name]?.isEmpty,
               ).length
+              const isSksu = workbook.kind === 'sksu_timesheet'
+              const sksuRows = state.sourceAttendanceRecords.filter(
+                (row) => row.fileId === workbook.id,
+              )
               const fileRows = state.rawRows.filter((row) => row.fileId === workbook.id)
-              const validCount = fileRows.filter((row) => row.status === 'valid').length
-              const invalidCount = fileRows.filter((row) => row.status === 'invalid').length
+              const validCount = isSksu
+                ? sksuRows.filter((row) => row.status === 'complete').length
+                : fileRows.filter((row) => row.status === 'valid').length
+              const invalidCount = isSksu
+                ? sksuRows.filter(
+                    (row) => row.status === 'incomplete' || row.status === 'invalid',
+                  ).length
+                : fileRows.filter((row) => row.status === 'invalid').length
 
               return (
                 <div
@@ -267,6 +277,12 @@ export function UploadExcelPage() {
                           {workbook.fileName}
                         </p>
                         <Badge variant="neutral">{formatFileSize(workbook.fileSize)}</Badge>
+                        {isSksu ? (
+                          <Badge variant="info">
+                            SKSU TimeSheet ({workbook.sksuData?.employeeGroups.length ?? 0}{' '}
+                            employees)
+                          </Badge>
+                        ) : null}
                         {workbook.date1904 ? (
                           <Badge variant="info">1904 Date System</Badge>
                         ) : null}
@@ -278,16 +294,30 @@ export function UploadExcelPage() {
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <Badge variant="success">
                           <CheckCircle2 className="h-3 w-3" aria-hidden={true} />
-                          {validCount} valid row(s)
+                          {validCount} {isSksu ? 'complete log(s)' : 'valid row(s)'}
                         </Badge>
                         {invalidCount > 0 ? (
-                          <Badge variant="warning">{invalidCount} flagged row(s)</Badge>
+                          <Badge variant="warning">
+                            {invalidCount} {isSksu ? 'incomplete/flagged' : 'flagged row(s)'}
+                          </Badge>
                         ) : null}
                       </div>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {isSksu ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          dispatch({ type: 'SET_ACTIVE_WORKBOOK', payload: workbook.id })
+                          navigate('/employees')
+                        }}
+                      >
+                        View Employees
+                      </Button>
+                    ) : null}
                     <Button
                       variant="outline"
                       size="sm"
@@ -296,7 +326,7 @@ export function UploadExcelPage() {
                         navigate('/imported-data')
                       }}
                     >
-                      Inspect &amp; Map
+                      Inspect Data
                     </Button>
                     <Button
                       variant="ghost"

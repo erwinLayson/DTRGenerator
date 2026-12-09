@@ -1,10 +1,12 @@
 import * as XLSX from 'xlsx'
 import type {
+  AttendanceSourceRecord,
   ColumnMapping,
   ImportIssue,
   NormalizedTimeSlots,
   RawAttendanceRow,
   SheetData,
+  SksuWorkbookData,
   UploadedWorkbook,
 } from '../../types/index.ts'
 import {
@@ -18,9 +20,13 @@ import {
   normalizeExcelDate,
   normalizeExcelTime,
 } from './excelDateTime.ts'
+import {
+  extractSksuWorkbookData,
+  isSksuTimeSheetWorkbook,
+} from './sksuWorkbookParser.ts'
 
 const ALLOWED_EXTENSIONS = ['.xlsx', '.xls']
-const MAX_RECOMMENDED_FILE_BYTES = 25 * 1024 * 1024 // 25 MB safety threshold for browser memory
+const MAX_RECOMMENDED_FILE_BYTES = 25 * 1024 * 1024
 
 export interface FileValidationResult {
   ok: boolean
@@ -72,7 +78,13 @@ export function reparseSheetAtHeaderRow(sheet: SheetData, headerRowIndex: number
   }
 }
 
-export async function parseExcelWorkbook(file: File): Promise<UploadedWorkbook> {
+export interface ParsedWorkbookBundle {
+  workbook: UploadedWorkbook
+  initialSourceRecords: AttendanceSourceRecord[]
+  initialIssues: ImportIssue[]
+}
+
+export async function parseExcelWorkbookBundle(file: File): Promise<ParsedWorkbookBundle> {
   let buffer: ArrayBuffer
   try {
     buffer = await file.arrayBuffer()
@@ -148,18 +160,48 @@ export async function parseExcelWorkbook(file: File): Promise<UploadedWorkbook> 
     throw new Error(`All worksheets in "${file.name}" appear to be empty.`)
   }
 
-  return {
-    id: crypto.randomUUID(),
+  const fileId = crypto.randomUUID()
+  const isSksu = isSksuTimeSheetWorkbook(workbook)
+  let sksuData: SksuWorkbookData | undefined
+  let initialSourceRecords: AttendanceSourceRecord[] = []
+  let initialIssues: ImportIssue[] = []
+
+  if (isSksu) {
+    const extracted = extractSksuWorkbookData(workbook, fileId, file.name, date1904)
+    sksuData = extracted.sksuData
+    initialSourceRecords = extracted.sourceRecords
+    initialIssues = extracted.importIssues
+  }
+
+  const timeSheetName =
+    workbook.SheetNames.find((name) => name.trim().toLowerCase() === 'timesheet') ??
+    nonEmptySheets[0]
+
+  const parsedWorkbook: UploadedWorkbook = {
+    id: fileId,
     fileName: file.name,
     fileSize: file.size,
     uploadedAt: Date.now(),
     date1904,
+    kind: isSksu ? 'sksu_timesheet' : 'generic',
     sheetNames: workbook.SheetNames,
-    selectedSheet: nonEmptySheets[0],
+    selectedSheet: timeSheetName,
     importStrategy: 'single_sheet',
     useSheetNameAsEmployee: false,
     sheets,
+    sksuData,
   }
+
+  return {
+    workbook: parsedWorkbook,
+    initialSourceRecords,
+    initialIssues,
+  }
+}
+
+export async function parseExcelWorkbook(file: File): Promise<UploadedWorkbook> {
+  const bundle = await parseExcelWorkbookBundle(file)
+  return bundle.workbook
 }
 
 function readCellString(row: Record<string, unknown>, columnName: string | null): string | undefined {
@@ -208,7 +250,6 @@ function extractRowWithMapping(
     addIssue('missing_employee', 'Missing both Employee ID and Employee Name.')
   }
 
-  // Date normalization
   let normalizedDate: string | undefined
   let embeddedTime: string | undefined
 
@@ -234,7 +275,6 @@ function extractRowWithMapping(
     addIssue('missing_date_mapping', 'No Date or Timestamp column is mapped.')
   }
 
-  // Time normalization
   let normalizedTime: string | undefined
   let period: 'AM' | 'PM' | undefined
   let logDirection: 'IN' | 'OUT' | 'UNKNOWN' | undefined
@@ -254,9 +294,7 @@ function extractRowWithMapping(
       addIssue('invalid_time', `Timestamp time error: ${tsTimeRes.reason}`)
     }
 
-    logDirection = mapping.logType
-      ? classifyLogDirection(row[mapping.logType])
-      : 'UNKNOWN'
+    logDirection = mapping.logType ? classifyLogDirection(row[mapping.logType]) : 'UNKNOWN'
   }
 
   const slotPairs: Array<{
@@ -293,7 +331,6 @@ function extractRowWithMapping(
     addIssue('missing_time', 'Row contains no valid time entries.')
   }
 
-  // If single Time In column is mapped without Time Out and Log Type is mapped, support punch-log style too
   if (!normalizedTime && slots.timeIn && !slots.timeOut && mapping.logType) {
     normalizedTime = slots.timeIn
     const hour = Number(slots.timeIn.split(':')[0])
@@ -332,6 +369,10 @@ export function extractWorkbookAttendanceRows(workbooks: UploadedWorkbook[]): {
   const importIssues: ImportIssue[] = []
 
   for (const workbook of workbooks) {
+    if (workbook.kind === 'sksu_timesheet') {
+      continue
+    }
+
     const targetSheetNames =
       workbook.importStrategy === 'all_sheets'
         ? workbook.sheetNames.filter((name) => !workbook.sheets[name]?.isEmpty)

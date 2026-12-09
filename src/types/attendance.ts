@@ -5,10 +5,18 @@ export type AttendanceFlag =
   | 'missing_time_out'
   | 'duplicate_timestamp'
   | 'invalid_time'
+  | 'invalid_date'
+  | 'negative_duration'
   | 'ambiguous_period'
   | 'incomplete_entry'
+  | 'hours_mismatch'
+  | 'cannot_split_reliably'
 
 export type ImportStrategy = 'single_sheet' | 'all_sheets'
+
+export type WorkbookKind = 'sksu_timesheet' | 'generic'
+
+export type MatchConfidence = 'exact' | 'partial' | 'manual' | 'unmatched'
 
 export interface ColumnMapping {
   employeeId: string | null
@@ -38,17 +46,64 @@ export interface SheetData {
   isEmpty: boolean
 }
 
+export interface WorkEmployeeMetadata {
+  id: string
+  rowIndex: number
+  fullName: string
+  tbiProject?: string
+  capstoneTitle?: string
+}
+
+export interface ScheduleSheetEntry {
+  rowIndex: number
+  date?: string
+  rawDate: string
+  weekday?: string
+}
+
+export interface TimeSheetEmployeeGroup {
+  id: string
+  groupLabel: string
+  startCol: number
+  timeInCol: number
+  timeOutCol: number
+  hoursCol?: number
+  matchedEmployeeId?: string
+  matchedWorkMetadataId?: string
+  matchConfidence: MatchConfidence
+}
+
+export interface TimeSheetSummaryRow {
+  label: string
+  requiredHours?: number
+  totalHours?: number
+  remainingHours?: number
+  remainingDays?: number
+  rawRow: Record<string, unknown>
+}
+
+export interface SksuWorkbookData {
+  workMetadata: WorkEmployeeMetadata[]
+  employeeGroups: TimeSheetEmployeeGroup[]
+  scheduleEntries: ScheduleSheetEntry[]
+  summaryReferenceDate?: string
+  summaryRows: TimeSheetSummaryRow[]
+  referenceYear: number
+}
+
 export interface UploadedWorkbook {
   id: string
   fileName: string
   fileSize: number
   uploadedAt: number
   date1904: boolean
+  kind: WorkbookKind
   sheetNames: string[]
   selectedSheet: string
   importStrategy: ImportStrategy
   useSheetNameAsEmployee: boolean
   sheets: Record<string, SheetData>
+  sksuData?: SksuWorkbookData
 }
 
 export interface ImportIssue {
@@ -92,6 +147,58 @@ export interface RawAttendanceRow {
   issues: string[]
 }
 
+export type SourceAttendanceStatus = 'complete' | 'incomplete' | 'empty' | 'invalid'
+
+export type AttendanceTransformationMode =
+  | 'preserve_only'
+  | 'split_with_lunch'
+  | 'morning_only'
+  | 'afternoon_only'
+
+export interface AttendanceTransformationConfig {
+  mode: AttendanceTransformationMode
+  lunchStart: string
+  lunchEnd: string
+}
+
+export interface CscSlotOverrides {
+  amArrival?: string
+  amDeparture?: string
+  pmArrival?: string
+  pmDeparture?: string
+}
+
+export interface AttendanceSourceRecord {
+  id: string
+  fileId: string
+  fileName: string
+  sheetName: string
+  rowIndex: number
+  employeeId: string
+  employeeGroupLabel: string
+  date?: string
+  year?: number
+  month?: number
+  weekday?: string
+  sourceDateRaw: string
+  sourceTimeIn?: string
+  sourceTimeOut?: string
+  sourceHoursCached?: number
+  normalizedTimeIn?: string
+  normalizedTimeInDisplay?: string
+  normalizedTimeOut?: string
+  normalizedTimeOutDisplay?: string
+  calculatedHours: number | null
+  correctedTimeIn?: string
+  correctedTimeOut?: string
+  cscSlotOverrides?: CscSlotOverrides
+  isManuallyEdited: boolean
+  correctionNote?: string
+  status: SourceAttendanceStatus
+  flags: AttendanceFlag[]
+  flagMessages: string[]
+}
+
 export interface AttendanceTimeSlot {
   original?: string
   corrected?: string
@@ -127,15 +234,32 @@ export interface ScheduleConfig {
   defaultInChargeTitle: string
 }
 
+export interface MonthOption {
+  year: number
+  month: number
+  key: string
+  label: string
+}
+
 export interface Employee {
   id: string
   code: string
   name: string
+  groupLabel?: string
   department?: string
   position?: string
+  tbiProject?: string
+  capstoneTitle?: string
+  matchConfidence?: MatchConfidence
+  workMetadataId?: string
   customSchedule?: Partial<ScheduleConfig>
+  availableMonths?: MonthOption[]
   recordCount: number
+  completeCount: number
+  incompleteCount: number
+  emptyCount: number
   flaggedCount: number
+  totalWorkedHours: number
 }
 
 export interface DtrPeriodSelection {
@@ -158,7 +282,9 @@ export interface AppState {
   importIssues: ImportIssue[]
   employees: Employee[]
   selectedEmployeeId: string | null
+  sourceAttendanceRecords: AttendanceSourceRecord[]
   attendanceRecords: AttendanceDayRecord[]
+  transformationConfig: AttendanceTransformationConfig
   dtrPeriod: DtrPeriodSelection
   scheduleConfig: ScheduleConfig
   objectUrls: string[]

@@ -1,11 +1,19 @@
 import {
+  applyManualRecordCorrection,
+  buildEmployeesFromWorkbooks,
+  extractAvailableMonths,
+} from '../../features/attendance/attendanceProcessing.ts'
+import {
   extractWorkbookAttendanceRows,
   reparseSheetAtHeaderRow,
 } from '../../features/excel-import/excelParser.ts'
 import type {
   AppState,
   AttendanceDayRecord,
+  AttendanceSourceRecord,
+  AttendanceTransformationConfig,
   ColumnMapping,
+  CscSlotOverrides,
   DtrPeriodSelection,
   Employee,
   ImportIssue,
@@ -19,6 +27,14 @@ import { DEFAULT_SCHEDULE_CONFIG } from '../../utils/scheduleValidation.ts'
 
 export type AppAction =
   | { type: 'ADD_WORKBOOK'; payload: UploadedWorkbook }
+  | {
+      type: 'ADD_WORKBOOK_BUNDLE'
+      payload: {
+        workbook: UploadedWorkbook
+        initialSourceRecords: AttendanceSourceRecord[]
+        initialIssues: ImportIssue[]
+      }
+    }
   | { type: 'REMOVE_WORKBOOK'; payload: string }
   | { type: 'SET_ACTIVE_WORKBOOK'; payload: string | null }
   | {
@@ -48,6 +64,29 @@ export type AppAction =
         sheetName: string
         headerRowIndex: number
       }
+    }
+  | {
+      type: 'REASSIGN_SKSU_GROUP_EMPLOYEE'
+      payload: {
+        workbookId: string
+        groupId: string
+        workMetadataId: string
+      }
+    }
+  | {
+      type: 'UPDATE_SOURCE_ATTENDANCE_RECORD'
+      payload: {
+        recordId: string
+        correctedTimeIn?: string
+        correctedTimeOut?: string
+        cscSlotOverrides?: CscSlotOverrides
+        correctionNote?: string
+        resetToSource?: boolean
+      }
+    }
+  | {
+      type: 'SET_TRANSFORMATION_CONFIG'
+      payload: AttendanceTransformationConfig
     }
   | {
       type: 'SET_IMPORT_DATA'
@@ -81,7 +120,13 @@ export function createInitialAppState(): AppState {
     importIssues: [],
     employees: [],
     selectedEmployeeId: null,
+    sourceAttendanceRecords: [],
     attendanceRecords: [],
+    transformationConfig: {
+      mode: 'preserve_only',
+      lunchStart: '12:00',
+      lunchEnd: '13:00',
+    },
     dtrPeriod: {
       year: now.getFullYear(),
       month: now.getMonth() + 1,
@@ -98,21 +143,45 @@ export function createInitialAppState(): AppState {
   }
 }
 
-function syncWorkbooksAndExtract(
+function rebuildDerivedState(
   state: AppState,
   nextWorkbooks: UploadedWorkbook[],
   nextActiveId: string | null,
+  nextSourceRecords: AttendanceSourceRecord[],
+  sksuIssues: ImportIssue[],
 ): AppState {
-  const { rawRows, importIssues } = extractWorkbookAttendanceRows(nextWorkbooks)
+  const { rawRows, importIssues: genericIssues } = extractWorkbookAttendanceRows(nextWorkbooks)
+  const combinedIssues = [...sksuIssues, ...genericIssues]
+  const nextEmployees = buildEmployeesFromWorkbooks(
+    nextWorkbooks,
+    nextSourceRecords,
+    rawRows,
+    state.employees,
+  )
+
+  const selectedEmployeeId = nextEmployees.some((e) => e.id === state.selectedEmployeeId)
+    ? state.selectedEmployeeId
+    : (nextEmployees[0]?.id ?? null)
+
+  const months = extractAvailableMonths(nextSourceRecords)
+  const hasCurrentMonth = months.some(
+    (m) => m.year === state.dtrPeriod.year && m.month === state.dtrPeriod.month,
+  )
+  const nextDtrPeriod =
+    hasCurrentMonth || months.length === 0
+      ? state.dtrPeriod
+      : { year: months[0].year, month: months[0].month }
+
   return {
     ...state,
     workbooks: nextWorkbooks,
     activeWorkbookId: nextActiveId,
     rawRows,
-    importIssues,
-    employees: [],
-    selectedEmployeeId: null,
-    attendanceRecords: [],
+    importIssues: combinedIssues,
+    sourceAttendanceRecords: nextSourceRecords,
+    employees: nextEmployees,
+    selectedEmployeeId,
+    dtrPeriod: nextDtrPeriod,
     sessionMeta: {
       ...state.sessionMeta,
       isProcessing: false,
@@ -129,7 +198,32 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
     case 'ADD_WORKBOOK': {
       const nextWorkbooks = [...state.workbooks, action.payload]
-      return syncWorkbooksAndExtract(state, nextWorkbooks, action.payload.id)
+      const existingSksuIssues = state.importIssues.filter((i) =>
+        state.sourceAttendanceRecords.some((r) => r.fileId === i.fileId),
+      )
+      return rebuildDerivedState(
+        state,
+        nextWorkbooks,
+        action.payload.id,
+        state.sourceAttendanceRecords,
+        existingSksuIssues,
+      )
+    }
+
+    case 'ADD_WORKBOOK_BUNDLE': {
+      const { workbook, initialSourceRecords, initialIssues } = action.payload
+      const nextWorkbooks = [...state.workbooks, workbook]
+      const nextSourceRecords = [...state.sourceAttendanceRecords, ...initialSourceRecords]
+      const existingSksuIssues = state.importIssues.filter((i) =>
+        state.sourceAttendanceRecords.some((r) => r.fileId === i.fileId),
+      )
+      return rebuildDerivedState(
+        state,
+        nextWorkbooks,
+        workbook.id,
+        nextSourceRecords,
+        [...existingSksuIssues, ...initialIssues],
+      )
     }
 
     case 'REMOVE_WORKBOOK': {
@@ -138,7 +232,21 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
         state.activeWorkbookId === action.payload
           ? (nextWorkbooks[0]?.id ?? null)
           : state.activeWorkbookId
-      return syncWorkbooksAndExtract(state, nextWorkbooks, nextActiveId)
+      const nextSourceRecords = state.sourceAttendanceRecords.filter(
+        (rec) => rec.fileId !== action.payload,
+      )
+      const nextSksuIssues = state.importIssues.filter(
+        (issue) =>
+          issue.fileId !== action.payload &&
+          nextSourceRecords.some((rec) => rec.fileId === issue.fileId),
+      )
+      return rebuildDerivedState(
+        state,
+        nextWorkbooks,
+        nextActiveId,
+        nextSourceRecords,
+        nextSksuIssues,
+      )
     }
 
     case 'SET_ACTIVE_WORKBOOK':
@@ -153,7 +261,16 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
           ? { ...workbook, selectedSheet: action.payload.sheetName }
           : workbook,
       )
-      return syncWorkbooksAndExtract(state, nextWorkbooks, state.activeWorkbookId)
+      const existingSksuIssues = state.importIssues.filter((i) =>
+        state.sourceAttendanceRecords.some((r) => r.fileId === i.fileId),
+      )
+      return rebuildDerivedState(
+        state,
+        nextWorkbooks,
+        state.activeWorkbookId,
+        state.sourceAttendanceRecords,
+        existingSksuIssues,
+      )
     }
 
     case 'SET_WORKBOOK_IMPORT_OPTIONS': {
@@ -167,7 +284,16 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
             }
           : workbook,
       )
-      return syncWorkbooksAndExtract(state, nextWorkbooks, state.activeWorkbookId)
+      const existingSksuIssues = state.importIssues.filter((i) =>
+        state.sourceAttendanceRecords.some((r) => r.fileId === i.fileId),
+      )
+      return rebuildDerivedState(
+        state,
+        nextWorkbooks,
+        state.activeWorkbookId,
+        state.sourceAttendanceRecords,
+        existingSksuIssues,
+      )
     }
 
     case 'UPDATE_SHEET_COLUMN_MAPPING': {
@@ -187,7 +313,16 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
           },
         }
       })
-      return syncWorkbooksAndExtract(state, nextWorkbooks, state.activeWorkbookId)
+      const existingSksuIssues = state.importIssues.filter((i) =>
+        state.sourceAttendanceRecords.some((r) => r.fileId === i.fileId),
+      )
+      return rebuildDerivedState(
+        state,
+        nextWorkbooks,
+        state.activeWorkbookId,
+        state.sourceAttendanceRecords,
+        existingSksuIssues,
+      )
     }
 
     case 'SET_SHEET_HEADER_ROW': {
@@ -204,8 +339,99 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
           },
         }
       })
-      return syncWorkbooksAndExtract(state, nextWorkbooks, state.activeWorkbookId)
+      const existingSksuIssues = state.importIssues.filter((i) =>
+        state.sourceAttendanceRecords.some((r) => r.fileId === i.fileId),
+      )
+      return rebuildDerivedState(
+        state,
+        nextWorkbooks,
+        state.activeWorkbookId,
+        state.sourceAttendanceRecords,
+        existingSksuIssues,
+      )
     }
+
+    case 'REASSIGN_SKSU_GROUP_EMPLOYEE': {
+      const { workbookId, groupId, workMetadataId } = action.payload
+      let previousEmpId: string | undefined
+      const nextEmpId = workMetadataId || groupId
+
+      const nextWorkbooks = state.workbooks.map((workbook) => {
+        if (workbook.id !== workbookId || !workbook.sksuData) return workbook
+        const nextGroups = workbook.sksuData.employeeGroups.map((group) => {
+          if (group.id !== groupId) return group
+          previousEmpId = group.matchedEmployeeId ?? group.id
+          return {
+            ...group,
+            matchedWorkMetadataId: workMetadataId || undefined,
+            matchedEmployeeId: nextEmpId,
+            matchConfidence: workMetadataId ? ('manual' as const) : ('unmatched' as const),
+          }
+        })
+        return {
+          ...workbook,
+          sksuData: {
+            ...workbook.sksuData,
+            employeeGroups: nextGroups,
+          },
+        }
+      })
+
+      const nextSourceRecords = state.sourceAttendanceRecords.map((rec) =>
+        rec.fileId === workbookId &&
+        (rec.employeeId === previousEmpId || rec.id.includes(`-${groupId}-`))
+          ? { ...rec, employeeId: nextEmpId }
+          : rec,
+      )
+
+      const existingSksuIssues = state.importIssues.filter(
+        (i) =>
+          i.code !== 'unmatched_employee_group' &&
+          i.code !== 'partial_employee_match' &&
+          nextSourceRecords.some((r) => r.fileId === i.fileId),
+      )
+
+      return rebuildDerivedState(
+        state,
+        nextWorkbooks,
+        state.activeWorkbookId,
+        nextSourceRecords,
+        existingSksuIssues,
+      )
+    }
+
+    case 'UPDATE_SOURCE_ATTENDANCE_RECORD': {
+      const nextSourceRecords = state.sourceAttendanceRecords.map((rec) =>
+        rec.id === action.payload.recordId
+          ? applyManualRecordCorrection(rec, action.payload)
+          : rec,
+      )
+      const nextEmployees = buildEmployeesFromWorkbooks(
+        state.workbooks,
+        nextSourceRecords,
+        state.rawRows,
+        state.employees,
+      )
+      return {
+        ...state,
+        sourceAttendanceRecords: nextSourceRecords,
+        employees: nextEmployees,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
+    }
+
+    case 'SET_TRANSFORMATION_CONFIG':
+      return {
+        ...state,
+        transformationConfig: action.payload,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
 
     case 'SET_IMPORT_DATA':
       return {

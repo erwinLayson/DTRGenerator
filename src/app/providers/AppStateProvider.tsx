@@ -38,12 +38,14 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
     () =>
       state.workbooks.length > 0 ||
       state.rawRows.length > 0 ||
+      state.sourceAttendanceRecords.length > 0 ||
       state.employees.length > 0 ||
       state.attendanceRecords.length > 0 ||
       state.importIssues.length > 0,
     [
       state.workbooks.length,
       state.rawRows.length,
+      state.sourceAttendanceRecords.length,
       state.employees.length,
       state.attendanceRecords.length,
       state.importIssues.length,

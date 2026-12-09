@@ -28,10 +28,16 @@ import { formatTimeDisplay } from '../../utils/format.ts'
 export function DashboardPage() {
   const { state } = useAppState()
 
-  const validRowsCount = state.rawRows.filter((row) => row.status === 'valid').length
+  const sksuLoggedRows = state.sourceAttendanceRecords.filter((r) => r.status !== 'empty')
+  const totalImportedCount = state.sourceAttendanceRecords.length + state.rawRows.length
   const issueCount = state.importIssues.length
   const flaggedEmployees = state.employees.filter((emp) => emp.flaggedCount > 0).length
-  const flaggedRecords = state.attendanceRecords.filter((rec) => rec.flags.length > 0).length
+  const flaggedAttendanceCount =
+    state.sourceAttendanceRecords.filter(
+      (rec) => rec.status === 'incomplete' || rec.status === 'invalid',
+    ).length + state.attendanceRecords.filter((rec) => rec.flags.length > 0).length
+
+  const totalAttendanceCount = sksuLoggedRows.length + state.attendanceRecords.length
 
   const workflowSteps = [
     {
@@ -45,22 +51,22 @@ export function DashboardPage() {
     },
     {
       step: '2',
-      title: 'Select Sheet & Map Columns',
-      description: 'Preview worksheets, align columns, and inspect flagged import rows.',
+      title: 'Inspect Worksheets & Employee Mapping',
+      description: 'Verify Work, TimeSheet, and Schedule sheets and review flagged rows.',
       to: '/imported-data',
-      completed: state.rawRows.length > 0,
+      completed: totalImportedCount > 0,
       statusLabel:
-        state.rawRows.length > 0 ? `${validRowsCount} valid row(s)` : 'Waiting for file',
+        totalImportedCount > 0 ? `${totalImportedCount} row(s) parsed` : 'Waiting for file',
     },
     {
       step: '3',
       title: 'Review Employees & Attendance',
-      description: 'Verify employee groupings, AM/PM entries, and undertime rules.',
+      description: 'Filter by employee and month, inspect incomplete entries, and apply rules.',
       to: '/attendance',
-      completed: state.attendanceRecords.length > 0,
+      completed: totalAttendanceCount > 0,
       statusLabel:
-        state.attendanceRecords.length > 0
-          ? `${state.attendanceRecords.length} day record(s)`
+        totalAttendanceCount > 0
+          ? `${totalAttendanceCount} logged day(s)`
           : 'Not processed',
     },
     {
@@ -68,8 +74,8 @@ export function DashboardPage() {
       title: 'Generate CSC Form 48 DTR',
       description: 'Preview official form layout, print directly, or export to PDF.',
       to: '/dtr-preview',
-      completed: Boolean(state.selectedEmployeeId && state.attendanceRecords.length > 0),
-      statusLabel: state.selectedEmployeeId ? 'Ready' : 'Select employee',
+      completed: false,
+      statusLabel: state.selectedEmployeeId ? 'Next phase' : 'Select employee',
     },
   ]
 
@@ -109,9 +115,9 @@ export function DashboardPage() {
           <Card>
             <CardContent className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-medium text-slate-500">Imported Rows</p>
+                <p className="text-xs font-medium text-slate-500">Parsed Rows</p>
                 <p className="tabular-nums mt-1.5 text-2xl font-semibold text-slate-900">
-                  {state.rawRows.length}
+                  {totalImportedCount}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
                   {issueCount > 0 ? `${issueCount} issue(s) flagged` : 'No import errors'}
@@ -132,7 +138,7 @@ export function DashboardPage() {
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
                   {flaggedEmployees > 0
-                    ? `${flaggedEmployees} require review`
+                    ? `${flaggedEmployees} with flagged logs`
                     : 'Grouped automatically'}
                 </p>
               </div>
@@ -145,14 +151,14 @@ export function DashboardPage() {
           <Card>
             <CardContent className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-medium text-slate-500">Attendance Records</p>
+                <p className="text-xs font-medium text-slate-500">Logged Attendance Days</p>
                 <p className="tabular-nums mt-1.5 text-2xl font-semibold text-slate-900">
-                  {state.attendanceRecords.length}
+                  {totalAttendanceCount}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  {flaggedRecords > 0
-                    ? `${flaggedRecords} flagged entry(ies)`
-                    : 'Ready for processing'}
+                  {flaggedAttendanceCount > 0
+                    ? `${flaggedAttendanceCount} incomplete/flagged`
+                    : 'Ready for review'}
                 </p>
               </div>
               <div className="rounded-md border border-slate-200 bg-slate-50 p-2 text-slate-600">

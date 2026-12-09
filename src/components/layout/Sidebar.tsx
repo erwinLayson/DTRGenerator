@@ -18,12 +18,17 @@ export function Sidebar({ onRequestClearSession, onNavigate }: SidebarProps) {
     switch (path) {
       case '/upload':
         return state.workbooks.length > 0 ? state.workbooks.length : null
-      case '/imported-data':
-        return state.rawRows.length > 0 ? state.rawRows.length : null
+      case '/imported-data': {
+        const total = state.sourceAttendanceRecords.length + state.rawRows.length
+        return total > 0 ? total : null
+      }
       case '/employees':
         return state.employees.length > 0 ? state.employees.length : null
-      case '/attendance':
-        return state.attendanceRecords.length > 0 ? state.attendanceRecords.length : null
+      case '/attendance': {
+        const logged = state.sourceAttendanceRecords.filter((r) => r.status !== 'empty').length
+        const total = logged + state.attendanceRecords.length
+        return total > 0 ? total : null
+      }
       default:
         return null
     }

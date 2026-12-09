@@ -5,7 +5,15 @@ export type DateParseResult =
   | { ok: false; reason: string }
 
 export type TimeParseResult =
-  | { ok: true; time: string; seconds: number; period: AttendancePeriod }
+  | {
+      ok: true
+      time: string
+      timeWithSeconds: string
+      display12h: string
+      seconds: number
+      totalSeconds: number
+      period: AttendancePeriod
+    }
   | { ok: false; reason: string }
 
 const MONTH_MAP: Record<string, number> = {
@@ -60,18 +68,51 @@ function formatDateParts(year: number, month: number, day: number): string {
 
 function formatTimeFromSeconds(totalSeconds: number): {
   time: string
+  timeWithSeconds: string
+  display12h: string
   seconds: number
+  totalSeconds: number
   period: AttendancePeriod
 } {
   const normalized = ((totalSeconds % 86400) + 86400) % 86400
   const hours = Math.floor(normalized / 3600)
   const minutes = Math.floor((normalized % 3600) / 60)
   const seconds = normalized % 60
+  const period: AttendancePeriod = hours < 12 ? 'AM' : 'PM'
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12
+  const display12h =
+    seconds > 0
+      ? `${hour12}:${pad2(minutes)}:${pad2(seconds)} ${period}`
+      : `${hour12}:${pad2(minutes)} ${period}`
+
   return {
     time: `${pad2(hours)}:${pad2(minutes)}`,
+    timeWithSeconds: `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)}`,
+    display12h,
     seconds,
-    period: hours < 12 ? 'AM' : 'PM',
+    totalSeconds: normalized,
+    period,
   }
+}
+
+/**
+ * Parses a "Month Day" string without year (e.g. "September 7") using a known reference year.
+ */
+export function parseMonthDayWithFallbackYear(
+  rawText: string,
+  fallbackYear: number,
+): DateParseResult {
+  const trimmed = rawText.trim()
+  const match = trimmed.match(/^([A-Za-z]+)\s+(\d{1,2})$/)
+  if (!match) {
+    return { ok: false, reason: `Unrecognized month/day string "${rawText}".` }
+  }
+  const month = MONTH_MAP[match[1].toLowerCase()]
+  const day = Number(match[2])
+  if (!month || !isValidCalendarDate(fallbackYear, month, day)) {
+    return { ok: false, reason: `Invalid date "${rawText}" for year ${fallbackYear}.` }
+  }
+  return { ok: true, date: formatDateParts(fallbackYear, month, day) }
 }
 
 const MS_PER_DAY = 86400000
