@@ -25,7 +25,6 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
       doc.schedule,
       doc.transformationConfig,
     )
-    const inferredCount = doc.rows.filter((row) => row.inferredSlots?.length).length
     const isCompact = variant === 'side_by_side'
 
     return (
@@ -165,22 +164,14 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
                   >
                     {row.day}
                   </td>
-                  {timeColumns.map((column) => {
-                    const isInferred =
-                      (column.key === 'amDeparture' &&
-                        row.inferredSlots?.includes('lunchStart')) ||
-                      (column.key === 'pmArrival' &&
-                        row.inferredSlots?.includes('lunchEnd'))
-                    return (
-                      <td
-                        key={column.key}
-                        className={`border border-slate-900 px-1 ${cellPy}`}
-                      >
-                        {row[column.key]}
-                        {isInferred ? '*' : ''}
-                      </td>
-                    )
-                  })}
+                  {timeColumns.map((column) => (
+                    <td
+                      key={column.key}
+                      className={`border border-slate-900 px-1 ${cellPy}`}
+                    >
+                      {row[column.key]}
+                    </td>
+                  ))}
                   <td className={`border border-slate-900 px-1 ${cellPy}`}>
                     {row.undertimeHours !== null && row.totalUndertimeMinutes > 0
                       ? row.undertimeHours
@@ -220,13 +211,6 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
             </tr>
           </tbody>
         </table>
-
-        {inferredCount > 0 && (
-          <p className="mt-1 text-[9px] leading-snug text-slate-600">
-            * Lunch Out / Lunch In marked with an asterisk are configured boundaries used to split
-            a single Time In / Time Out; they are not independently recorded punches.
-          </p>
-        )}
 
         {/* Certification */}
         <p className="mt-3 text-[10.5px] leading-snug text-slate-800">

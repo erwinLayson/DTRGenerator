@@ -18,6 +18,7 @@ import {
   ErrorState,
   LoadingState,
   PageHeader,
+  PageLayout,
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
@@ -137,7 +138,7 @@ export function UploadExcelPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <PageLayout>
       <PageHeader
         title="Upload Excel"
         description="Select or drop .xlsx / .xls attendance workbooks. All parsing happens locally in your browser memory."
@@ -348,6 +349,6 @@ export function UploadExcelPage() {
 
       {/* Acceptable Excel Templates & Format Guide */}
       <ImportTemplatesSection />
-    </div>
+    </PageLayout>
   )
 }

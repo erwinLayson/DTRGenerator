@@ -318,7 +318,6 @@ export function CscForm48PdfSheetContent({ doc, styles }: CscForm48PdfSheetConte
     doc.schedule,
     doc.transformationConfig,
   )
-  const inferredCount = doc.rows.filter((row) => row.inferredSlots?.length).length
 
   return (
     <View style={styles.sheetContainer}>
@@ -396,19 +395,11 @@ export function CscForm48PdfSheetContent({ doc, styles }: CscForm48PdfSheetConte
                 {row.day}
               </Text>
             </View>
-            {timeColumns.map((column) => {
-              const isInferred =
-                (column.key === 'amDeparture' && row.inferredSlots?.includes('lunchStart')) ||
-                (column.key === 'pmArrival' && row.inferredSlots?.includes('lunchEnd'))
-              return (
-                <View key={column.key} style={styles.cellTime}>
-                  <Text style={styles.cellText}>
-                    {row[column.key]}
-                    {isInferred ? '*' : ''}
-                  </Text>
-                </View>
-              )
-            })}
+            {timeColumns.map((column) => (
+              <View key={column.key} style={styles.cellTime}>
+                <Text style={styles.cellText}>{row[column.key]}</Text>
+              </View>
+            ))}
             <View style={styles.cellUndertimeHours}>
               <Text style={styles.cellText}>
                 {row.undertimeHours !== null && row.totalUndertimeMinutes > 0
@@ -450,13 +441,6 @@ export function CscForm48PdfSheetContent({ doc, styles }: CscForm48PdfSheetConte
           </View>
         </View>
       </View>
-
-      {inferredCount > 0 && (
-        <Text style={styles.inferredNote}>
-          * Lunch Out / Lunch In marked with an asterisk are configured boundaries used to split a
-          single Time In / Time Out; they are not independently recorded punches.
-        </Text>
-      )}
 
       <Text style={styles.certText}>
         I CERTIFY on my honor that the above is a true and correct report of the hours of work

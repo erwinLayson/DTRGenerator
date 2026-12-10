@@ -1,11 +1,14 @@
 import {
   AlertTriangle,
+  CheckCircle2,
+  Clock,
   Download,
   Eye,
   FileSpreadsheet,
   FileText,
   Printer,
   Settings,
+  Timer,
   Upload,
   Users,
   X,
@@ -16,13 +19,12 @@ import { useReactToPrint } from 'react-to-print'
 import {
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   EmptyState,
+  FilterPanel,
   PageHeader,
+  PageLayout,
+  SectionHeader,
+  StatCard,
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
@@ -376,7 +378,7 @@ export function DtrPreviewPage() {
 
   if (state.employees.length === 0 || !selectedEmployee || !dtrDocument) {
     return (
-      <div className="space-y-6">
+      <PageLayout>
         <PageHeader
           title="DTR Preview"
           description="Preview the official Philippine Civil Service Commission (CSC) Form No. 48 document before printing or exporting to PDF."
@@ -401,297 +403,298 @@ export function DtrPreviewPage() {
             </Link>
           }
         />
-      </div>
+      </PageLayout>
     )
   }
 
   return (
-    <div className="space-y-6">
+    <PageLayout>
       <div className="no-print space-y-6">
+        {/* Section A: Page Header and Grouped Actions */}
         <PageHeader
           title="DTR Preview"
           description="Preview, print, and export official Philippine Civil Service Commission (CSC) Form No. 48 Daily Time Records."
           actions={
-            <div className="flex flex-wrap items-center gap-2">
+            <>
               <Button
                 variant="outline"
+                size="sm"
                 onClick={() => handlePreviewPdf('employee_all_months')}
                 disabled={isGeneratingPdf && !isPdfPreviewOpen}
               >
-                <Eye className="h-4 w-4" aria-hidden={true} />
+                <Eye className="h-3.5 w-3.5" aria-hidden={true} />
                 Preview PDF
               </Button>
               {state.employees.length > 1 && (
                 <Button
                   variant="outline"
+                  size="sm"
                   onClick={() => handlePreviewPdf('all_employees_month')}
                   disabled={isGeneratingPdf && !isPdfPreviewOpen}
                 >
-                  <Eye className="h-4 w-4" aria-hidden={true} />
+                  <Eye className="h-3.5 w-3.5" aria-hidden={true} />
                   Preview All ({state.employees.length})
                 </Button>
               )}
               <Button
                 variant="outline"
+                size="sm"
                 onClick={() => handlePrint()}
                 disabled={isGeneratingPdf}
               >
-                <Printer className="h-4 w-4" aria-hidden={true} />
+                <Printer className="h-3.5 w-3.5" aria-hidden={true} />
                 Print DTR
               </Button>
+              <span className="hidden h-5 w-px bg-slate-200 sm:inline-block" aria-hidden={true} />
               <Button
                 variant="primary"
+                size="sm"
                 onClick={() => void handleDownloadIndividualPdf()}
                 disabled={isGeneratingPdf}
               >
-                <Download className="h-4 w-4" aria-hidden={true} />
+                <Download className="h-3.5 w-3.5" aria-hidden={true} />
                 {isGeneratingPdf ? 'Generating...' : 'Download All Records'}
               </Button>
               {state.employees.length > 1 && (
                 <Button
                   variant="secondary"
+                  size="sm"
                   onClick={() => void handleBatchExportPdf()}
                   disabled={isGeneratingPdf}
                 >
-                  <Users className="h-4 w-4" aria-hidden={true} />
+                  <Users className="h-3.5 w-3.5" aria-hidden={true} />
                   Export All ({state.employees.length})
                 </Button>
               )}
-            </div>
+            </>
           }
         />
 
-        {/* Employee & Month Selector */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Document Controls</CardTitle>
-            <CardDescription>
-              Choose the employee and month for the printable sheet. PDF preview and download
-              include all months for the selected employee.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            <label className="block text-sm">
-              <span className="mb-1 block font-medium text-slate-700">Employee</span>
-              <select
-                value={selectedEmployee.id}
-                onChange={(e) => {
-                  closePdfPreview()
-                  const nextId = e.target.value
-                  dispatch({ type: 'SELECT_EMPLOYEE', payload: nextId })
-
-                  const hasLogsInCurrentMonth = state.sourceAttendanceRecords.some(
-                    (rec) =>
-                      rec.employeeId === nextId &&
-                      rec.year === state.dtrPeriod.year &&
-                      rec.month === state.dtrPeriod.month &&
-                      rec.status !== 'empty',
-                  )
-                  if (!hasLogsInCurrentMonth) {
-                    const nextEmp = state.employees.find((emp) => emp.id === nextId)
-                    const fallbackMonth =
-                      nextEmp?.availableMonths?.[nextEmp.availableMonths.length - 1]
-                    if (fallbackMonth) {
-                      dispatch({
-                        type: 'SET_DTR_PERIOD',
-                        payload: { year: fallbackMonth.year, month: fallbackMonth.month },
-                      })
-                    }
-                  }
-                }}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              >
-                {state.employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name} ({emp.code})
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block text-sm">
-              <span className="mb-1 block font-medium text-slate-700">Month & Year</span>
-              <select
-                value={selectedMonthKey}
-                onChange={(e) => {
-                  closePdfPreview()
-                  const [y, m] = e.target.value.split('-').map(Number)
-                  if (y && m) {
-                    dispatch({ type: 'SET_DTR_PERIOD', payload: { year: y, month: m } })
-                  }
-                }}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              >
-                {availableMonths.map((opt) => {
-                  const loggedCount = loggedDaysByMonthKey.get(opt.key) ?? 0
-                  return (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label} ({loggedCount} {loggedCount === 1 ? 'day' : 'days'})
-                    </option>
-                  )
-                })}
-              </select>
-            </label>
-
-            <label className="block text-sm">
-              <span className="mb-1 block font-medium text-slate-700">DTR Format</span>
-              <select
-                value={state.transformationConfig.mode}
-                onChange={(e) => {
-                  closePdfPreview()
-                  dispatch({
-                    type: 'SET_TRANSFORMATION_CONFIG',
-                    payload: {
-                      ...state.transformationConfig,
-                      mode: e.target.value as AttendanceTransformationMode,
-                    },
-                  })
-                }}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              >
-                {Object.entries(DTR_FORMAT_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="block text-sm">
-              <span className="mb-1 block font-medium text-slate-700">PDF Layout</span>
-              <select
-                aria-label="PDF Layout"
-                value={state.pdfLayout}
-                onChange={(e) => handleLayoutChange(e.target.value as DtrPdfLayout)}
-                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-              >
-                {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.label}
-                  </option>
-                ))}
-              </select>
-              <span className="mt-1 block text-[11px] text-slate-500">
-                {selectedLayoutPreset.description}
-              </span>
-            </label>
-
-            <div className="flex flex-col justify-between gap-2">
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={hasLunchBreak}
+        {/* Section B: Document Controls */}
+        <FilterPanel
+          title="Document Controls"
+          description="Configure the employee, covered month, DTR display format, and PDF arrangement."
+        >
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="block text-xs">
+                <span className="mb-1.5 block font-medium text-slate-700">Employee</span>
+                <select
+                  value={selectedEmployee.id}
                   onChange={(e) => {
                     closePdfPreview()
-                    if (e.target.checked) {
-                      dispatch({
-                        type: 'SET_TRANSFORMATION_CONFIG',
-                        payload: {
-                          ...state.transformationConfig,
-                          lunchStart: lastLunchRef.current.lunchStart,
-                          lunchEnd: lastLunchRef.current.lunchEnd,
-                        },
-                      })
-                    } else {
-                      if (
-                        state.transformationConfig.lunchStart ||
-                        state.transformationConfig.lunchEnd
-                      ) {
-                        lastLunchRef.current = {
-                          lunchStart:
-                            state.transformationConfig.lunchStart ||
-                            DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
-                          lunchEnd:
-                            state.transformationConfig.lunchEnd ||
-                            DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
-                        }
+                    const nextId = e.target.value
+                    dispatch({ type: 'SELECT_EMPLOYEE', payload: nextId })
+
+                    const hasLogsInCurrentMonth = state.sourceAttendanceRecords.some(
+                      (rec) =>
+                        rec.employeeId === nextId &&
+                        rec.year === state.dtrPeriod.year &&
+                        rec.month === state.dtrPeriod.month &&
+                        rec.status !== 'empty',
+                    )
+                    if (!hasLogsInCurrentMonth) {
+                      const nextEmp = state.employees.find((emp) => emp.id === nextId)
+                      const fallbackMonth =
+                        nextEmp?.availableMonths?.[nextEmp.availableMonths.length - 1]
+                      if (fallbackMonth) {
+                        dispatch({
+                          type: 'SET_DTR_PERIOD',
+                          payload: { year: fallbackMonth.year, month: fallbackMonth.month },
+                        })
                       }
-                      dispatch({
-                        type: 'SET_TRANSFORMATION_CONFIG',
-                        payload: {
-                          ...state.transformationConfig,
-                          lunchStart: '',
-                          lunchEnd: '',
-                        },
-                      })
                     }
                   }}
-                  className="h-4 w-4 rounded border-slate-300 accent-slate-900"
-                />
-                <span>
-                  {hasLunchBreak
-                    ? `Lunch break (${state.transformationConfig.lunchStart}–${state.transformationConfig.lunchEnd})`
-                    : 'No lunch break'}
-                </span>
+                  className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  {state.employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name} ({emp.code})
+                    </option>
+                  ))}
+                </select>
               </label>
 
-              <div className="flex items-center gap-2">
+              <label className="block text-xs">
+                <span className="mb-1.5 block font-medium text-slate-700">Month &amp; Year</span>
+                <select
+                  value={selectedMonthKey}
+                  onChange={(e) => {
+                    closePdfPreview()
+                    const [y, m] = e.target.value.split('-').map(Number)
+                    if (y && m) {
+                      dispatch({ type: 'SET_DTR_PERIOD', payload: { year: y, month: m } })
+                    }
+                  }}
+                  className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  {availableMonths.map((opt) => {
+                    const loggedCount = loggedDaysByMonthKey.get(opt.key) ?? 0
+                    return (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label} ({loggedCount} {loggedCount === 1 ? 'day' : 'days'})
+                      </option>
+                    )
+                  })}
+                </select>
+              </label>
+
+              <label className="block text-xs">
+                <span className="mb-1.5 block font-medium text-slate-700">DTR Format</span>
+                <select
+                  value={state.transformationConfig.mode}
+                  onChange={(e) => {
+                    closePdfPreview()
+                    dispatch({
+                      type: 'SET_TRANSFORMATION_CONFIG',
+                      payload: {
+                        ...state.transformationConfig,
+                        mode: e.target.value as AttendanceTransformationMode,
+                      },
+                    })
+                  }}
+                  className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  {Object.entries(DTR_FORMAT_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block text-xs">
+                <span className="mb-1.5 block font-medium text-slate-700">PDF Layout</span>
+                <select
+                  aria-label="PDF Layout"
+                  value={state.pdfLayout}
+                  onChange={(e) => handleLayoutChange(e.target.value as DtrPdfLayout)}
+                  className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-col gap-3 border-t border-slate-200 pt-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hasLunchBreak}
+                    onChange={(e) => {
+                      closePdfPreview()
+                      if (e.target.checked) {
+                        dispatch({
+                          type: 'SET_TRANSFORMATION_CONFIG',
+                          payload: {
+                            ...state.transformationConfig,
+                            lunchStart: lastLunchRef.current.lunchStart,
+                            lunchEnd: lastLunchRef.current.lunchEnd,
+                          },
+                        })
+                      } else {
+                        if (
+                          state.transformationConfig.lunchStart ||
+                          state.transformationConfig.lunchEnd
+                        ) {
+                          lastLunchRef.current = {
+                            lunchStart:
+                              state.transformationConfig.lunchStart ||
+                              DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
+                            lunchEnd:
+                              state.transformationConfig.lunchEnd ||
+                              DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
+                          }
+                        }
+                        dispatch({
+                          type: 'SET_TRANSFORMATION_CONFIG',
+                          payload: {
+                            ...state.transformationConfig,
+                            lunchStart: '',
+                            lunchEnd: '',
+                          },
+                        })
+                      }
+                    }}
+                    className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                  />
+                  <span>
+                    {hasLunchBreak
+                      ? `Include lunch break (${state.transformationConfig.lunchStart}–${state.transformationConfig.lunchEnd})`
+                      : 'No lunch break'}
+                  </span>
+                </label>
+
+                <span className="text-[11px] text-slate-500">
+                  {selectedLayoutPreset.description}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
                 <Link to="/attendance" className="inline-flex">
                   <Button variant="outline" size="sm">
-                    <FileSpreadsheet className="h-4 w-4" aria-hidden={true} />
+                    <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden={true} />
                     Edit Records
                   </Button>
                 </Link>
                 <Link to="/settings" className="inline-flex">
                   <Button variant="outline" size="sm">
-                    <Settings className="h-4 w-4" aria-hidden={true} />
+                    <Settings className="h-3.5 w-3.5" aria-hidden={true} />
                     Schedule
                   </Button>
                 </Link>
               </div>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </FilterPanel>
 
-        {/* Summary Metrics */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          <Card>
-            <CardContent className="p-4">
-              <div className="text-xs font-medium text-slate-500">Logged Days</div>
-              <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
-                {dtrDocument.loggedDaysCount}
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-4">
-              <div className="text-xs font-medium text-slate-500">Ready for Form 48</div>
-              <div className="mt-1 text-xl font-bold text-emerald-700 tabular-nums">
-                {dtrDocument.completeDaysCount}
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-4">
-              <div className="text-xs font-medium text-slate-500">Needs Review</div>
-              <div className="mt-1 text-xl font-bold text-amber-700 tabular-nums">
-                {dtrDocument.unresolvedDaysCount}
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-4">
-              <div className="text-xs font-medium text-slate-500">Total Worked Hours</div>
-              <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
-                {dtrDocument.totalWorkedHours.toFixed(2)} hrs
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-4">
-              <div className="text-xs font-medium text-slate-500">Total Undertime</div>
-              <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
-                {dtrDocument.totalUndertimeHours}h {dtrDocument.totalUndertimeMinutes}m
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+        {/* Section C: Attendance Statistics */}
+        <section aria-label="DTR attendance statistics" className="space-y-3">
+          <SectionHeader
+            title="Attendance Summary"
+            description={`${selectedEmployee.name} • ${dtrDocument.monthLabel}`}
+          />
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <StatCard
+              label="Logged Days"
+              value={dtrDocument.loggedDaysCount}
+              icon={FileText}
+            />
+            <StatCard
+              label="Ready for Form 48"
+              value={dtrDocument.completeDaysCount}
+              tone="success"
+              icon={CheckCircle2}
+            />
+            <StatCard
+              label="Needs Review"
+              value={dtrDocument.unresolvedDaysCount}
+              tone={dtrDocument.unresolvedDaysCount > 0 ? 'warning' : 'default'}
+              icon={AlertTriangle}
+            />
+            <StatCard
+              label="Total Worked Hours"
+              value={`${dtrDocument.totalWorkedHours.toFixed(2)} hrs`}
+              icon={Clock}
+            />
+            <StatCard
+              label="Total Undertime"
+              value={`${dtrDocument.totalUndertimeHours}h ${dtrDocument.totalUndertimeMinutes}m`}
+              icon={Timer}
+            />
+          </div>
+        </section>
 
         {/* Validation Warnings */}
         {dtrDocument.warnings.length > 0 && (
           <div
             role="status"
-            className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+            className="rounded border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
           >
             <div className="flex items-start gap-3">
               <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden={true} />
@@ -722,7 +725,7 @@ export function DtrPreviewPage() {
           aria-label="All employee attendance records PDF preview"
           {...({ closedby: 'any' } as Record<string, string>)}
           onClose={closePdfPreview}
-          className="no-print m-auto h-[min(90vh,900px)] max-h-[90vh] w-[min(64rem,calc(100vw-2rem))] max-w-none rounded-md border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
+          className="no-print m-auto h-[min(90vh,900px)] max-h-[90vh] w-[min(64rem,calc(100vw-2rem))] max-w-none rounded border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
         >
           <div className="flex h-full flex-col">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
@@ -747,7 +750,7 @@ export function DtrPreviewPage() {
                     onChange={(e) =>
                       handlePreviewScopeChange(e.target.value as PdfPreviewScope)
                     }
-                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                   >
                     <option value="employee_all_months">
                       {selectedEmployee.name} (All Months)
@@ -761,7 +764,7 @@ export function DtrPreviewPage() {
                   aria-label="Preview PDF layout"
                   value={state.pdfLayout}
                   onChange={(e) => handleLayoutChange(e.target.value as DtrPdfLayout)}
-                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                 >
                   {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
                     <option key={preset.id} value={preset.id}>
@@ -790,7 +793,7 @@ export function DtrPreviewPage() {
                   onClick={closePdfPreview}
                   autoFocus
                   aria-label="Close PDF preview"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
                 >
                   <X className="h-4 w-4" aria-hidden={true} />
                 </button>
@@ -814,45 +817,59 @@ export function DtrPreviewPage() {
         </dialog>
       </div>
 
-      {/* Printable HTML CSC Form No. 48 Sheet(s) */}
-      <div className="overflow-x-auto pb-4 print:overflow-visible print:pb-0">
-        {state.pdfLayout === 'side_by_side' ? (
-          <div ref={printRef} className="space-y-6 print:space-y-0">
-            {sideBySideMonthPages.map((pair, pageIndex) => (
-              <div
-                key={`sheet-pair-${pageIndex}-${pair.map((d) => `${d.year}-${d.month}`).join('-')}`}
-                className="csc-form-48-sheet mx-auto w-full max-w-[820px] rounded-sm border border-slate-300 bg-white p-4 shadow-sm print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
-              >
-                <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-1 text-[11px] text-slate-500 print:hidden">
-                  <span>
-                    Page {pageIndex + 1} of {sideBySideMonthPages.length} (A4 Portrait · 1 × 2)
-                  </span>
-                  <span>
-                    {pair.map((d) => d.monthLabel).join('  |  ')}
-                    {pair.length === 1 ? '  |  Blank' : ''}
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 print:grid-cols-2 print:gap-3">
-                  <div className="min-w-0">
-                    <CscForm48Sheet document={pair[0]} variant="side_by_side" />
+      {/* Section D: Printable HTML CSC Form No. 48 Sheet(s) */}
+      <section aria-label="Printable DTR document preview" className="space-y-3">
+        <div className="no-print">
+          <SectionHeader
+            title="Printable Document Preview"
+            description={
+              state.pdfLayout === 'side_by_side'
+                ? `${sideBySideMonthPages.length} A4 portrait page(s) arranged in 1 × 2 side-by-side pairs.`
+                : `Single A4 portrait sheet for ${selectedEmployee.name} (${dtrDocument.monthLabel}).`
+            }
+            actions={<Badge variant="neutral">{selectedLayoutPreset.label}</Badge>}
+          />
+        </div>
+
+        <div className="overflow-x-auto rounded border border-slate-200 bg-slate-100/70 p-4 sm:p-6 print:overflow-visible print:border-0 print:bg-transparent print:p-0">
+          {state.pdfLayout === 'side_by_side' ? (
+            <div ref={printRef} className="space-y-6 print:space-y-0">
+              {sideBySideMonthPages.map((pair, pageIndex) => (
+                <div
+                  key={`sheet-pair-${pageIndex}-${pair.map((d) => `${d.year}-${d.month}`).join('-')}`}
+                  className="csc-form-48-sheet mx-auto w-full max-w-[820px] rounded-sm border border-slate-300 bg-white p-4 shadow-sm print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
+                >
+                  <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-1 text-[11px] text-slate-500 print:hidden">
+                    <span>
+                      Page {pageIndex + 1} of {sideBySideMonthPages.length} (A4 Portrait · 1 × 2)
+                    </span>
+                    <span>
+                      {pair.map((d) => d.monthLabel).join('  |  ')}
+                      {pair.length === 1 ? '  |  Blank' : ''}
+                    </span>
                   </div>
-                  <div className="min-w-0">
-                    {pair[1] ? (
-                      <CscForm48Sheet document={pair[1]} variant="side_by_side" />
-                    ) : (
-                      <div className="hidden h-full min-h-[200px] rounded border border-dashed border-slate-200 bg-slate-50/50 md:flex md:items-center md:justify-center md:text-xs md:text-slate-400 print:hidden">
-                        Unused right-hand slot (blank on print/PDF)
-                      </div>
-                    )}
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 print:grid-cols-2 print:gap-3">
+                    <div className="min-w-0">
+                      <CscForm48Sheet document={pair[0]} variant="side_by_side" />
+                    </div>
+                    <div className="min-w-0">
+                      {pair[1] ? (
+                        <CscForm48Sheet document={pair[1]} variant="side_by_side" />
+                      ) : (
+                        <div className="hidden h-full min-h-[200px] rounded border border-dashed border-slate-200 bg-slate-50/50 md:flex md:items-center md:justify-center md:text-xs md:text-slate-400 print:hidden">
+                          Unused right-hand slot (blank on print/PDF)
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <CscForm48Sheet ref={printRef} document={dtrDocument} />
-        )}
-      </div>
-    </div>
+              ))}
+            </div>
+          ) : (
+            <CscForm48Sheet ref={printRef} document={dtrDocument} />
+          )}
+        </div>
+      </section>
+    </PageLayout>
   )
 }

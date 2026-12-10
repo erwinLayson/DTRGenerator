@@ -1,6 +1,8 @@
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
+  CheckCircle2,
   Clock,
   Pencil,
   RotateCcw,
@@ -12,13 +14,18 @@ import { Link } from 'react-router-dom'
 import {
   Badge,
   Button,
-  Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
+  ContentCard,
+  DataTable,
   EmptyState,
+  FilterPanel,
   PageHeader,
+  PageLayout,
+  StatCard,
+  StatusBadge,
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
@@ -26,6 +33,8 @@ import type {
   AttendanceSourceRecord,
   AttendanceTransformationMode,
 } from '../../types/index.ts'
+import { DEFAULT_TRANSFORMATION_CONFIG } from '../../utils/scheduleValidation.ts'
+import { DTR_FORMAT_LABELS } from '../dtr/cscForm48.ts'
 import {
   computeAttendanceSummary,
   evaluateCscTransformation,
@@ -34,8 +43,6 @@ import {
   getEffectiveWorkedHours,
   hasConfiguredLunch,
 } from './attendanceProcessing.ts'
-import { DEFAULT_TRANSFORMATION_CONFIG } from '../../utils/scheduleValidation.ts'
-import { DTR_FORMAT_LABELS } from '../dtr/cscForm48.ts'
 
 type StatusFilter = 'all' | 'logged' | 'flagged' | 'empty'
 
@@ -129,7 +136,7 @@ export function AttendanceRecordsPage() {
 
   if (state.sourceAttendanceRecords.length === 0 || !selectedEmployee) {
     return (
-      <div className="space-y-6">
+      <PageLayout>
         <PageHeader
           title="Attendance Records"
           description="Filter attendance by employee and month, review incomplete logs, and configure CSC Form 48 transformation rules."
@@ -154,7 +161,7 @@ export function AttendanceRecordsPage() {
             </Link>
           }
         />
-      </div>
+      </PageLayout>
     )
   }
 
@@ -213,22 +220,31 @@ export function AttendanceRecordsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <PageLayout>
+      {/* 1. Page Heading */}
       <PageHeader
-        title="Attendance Records & Normalization"
-        description="Inspect preserved Time In / Time Out entries by employee and month, resolve incomplete logs, and specify CSC Form 48 AM/PM interpretation rules."
+        title="Attendance Records"
+        description="Filter preserved Time In / Time Out logs by employee and month, resolve flagged entries, and configure DTR format rules."
         actions={
-          <Link to="/employees">
-            <Button variant="outline" size="sm">
-              All Employees ({state.employees.length})
-            </Button>
-          </Link>
+          <>
+            <Link to="/employees">
+              <Button variant="outline" size="sm">
+                All Employees ({state.employees.length})
+              </Button>
+            </Link>
+            <Link to="/dtr-preview">
+              <Button variant="primary" size="sm">
+                Open DTR Preview
+                <ArrowRight className="h-4 w-4" aria-hidden={true} />
+              </Button>
+            </Link>
+          </>
         }
       />
 
-      {/* Filter Controls */}
-      <Card>
-        <CardContent className="grid gap-4 sm:grid-cols-3">
+      {/* 2. Employee, Month, and Row Filters */}
+      <FilterPanel>
+        <div className="grid gap-3 sm:grid-cols-3">
           <div>
             <label htmlFor="att-employee-select" className="block text-xs font-medium text-slate-700">
               Employee
@@ -240,7 +256,7 @@ export function AttendanceRecordsPage() {
                 dispatch({ type: 'SELECT_EMPLOYEE', payload: e.target.value })
                 setEditingRecordId(null)
               }}
-              className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             >
               {state.employees.map((emp) => (
                 <option key={emp.id} value={emp.id}>
@@ -267,7 +283,7 @@ export function AttendanceRecordsPage() {
                   })
                 }
               }}
-              className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             >
               <option value="ALL">All Covered Months ({availableMonths.length})</option>
               {availableMonths.map((month) => (
@@ -286,7 +302,7 @@ export function AttendanceRecordsPage() {
               id="att-status-filter"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-              className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             >
               <option value="logged">Logged Days Only ({summary.loggedDays})</option>
               <option value="flagged">
@@ -296,62 +312,47 @@ export function AttendanceRecordsPage() {
               <option value="empty">Empty / Weekends ({summary.emptyDays})</option>
             </select>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </FilterPanel>
 
-      {/* Summary Stats */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardContent>
-            <p className="text-xs font-medium text-slate-500">Complete Days</p>
-            <p className="tabular-nums mt-1 text-2xl font-semibold text-slate-900">
-              {summary.completeDays}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent>
-            <p className="text-xs font-medium text-slate-500">Incomplete / Invalid</p>
-            <p className="tabular-nums mt-1 text-2xl font-semibold text-amber-800">
-              {summary.incompleteDays + summary.invalidDays}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent>
-            <p className="text-xs font-medium text-slate-500">Empty / Unlogged Days</p>
-            <p className="tabular-nums mt-1 text-2xl font-semibold text-slate-700">
-              {summary.emptyDays}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent>
-            <p className="text-xs font-medium text-slate-500">Total Worked Hours</p>
-            <p className="tabular-nums mt-1 text-2xl font-semibold text-slate-900">
-              {summary.totalWorkedHours.toFixed(2)} hrs
-            </p>
-            <p className="mt-1 text-[11px] text-slate-500">
-              {isLunchActive
-                ? `Lunch deducted (${state.transformationConfig.lunchStart}–${state.transformationConfig.lunchEnd})`
-                : 'No lunch break deducted'}
-            </p>
-          </CardContent>
-        </Card>
+      {/* 3. Attendance Summary Statistics */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          label="Complete Days"
+          value={summary.completeDays}
+          tone="success"
+          icon={CheckCircle2}
+        />
+        <StatCard
+          label="Incomplete / Invalid"
+          value={summary.incompleteDays + summary.invalidDays}
+          tone={summary.incompleteDays + summary.invalidDays > 0 ? 'warning' : 'default'}
+          icon={AlertTriangle}
+        />
+        <StatCard label="Empty / Unlogged Days" value={summary.emptyDays} icon={Clock} />
+        <StatCard
+          label="Total Worked Hours"
+          value={`${summary.totalWorkedHours.toFixed(2)} hrs`}
+          meta={
+            isLunchActive
+              ? `Lunch deducted (${state.transformationConfig.lunchStart}–${state.transformationConfig.lunchEnd})`
+              : 'No lunch break deducted'
+          }
+          icon={Clock}
+        />
       </div>
 
-      {/* Transformation Interpretation Rule Panel */}
-      <Card>
-        <CardHeader>
+      {/* 4. DTR Display Format and Normalization Settings */}
+      <ContentCard>
+        <CardHeader className="py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle>DTR Display Format</CardTitle>
+              <CardTitle>DTR Display Format &amp; Lunch Normalization</CardTitle>
               <CardDescription>
-                The imported sheet has a single Time In &amp; Time Out per day. Choose how it maps to
-                the DTR. Lunch boundaries are settings, not independently recorded punches.
+                Choose how daily Time In / Time Out entries map to CSC Form 48 AM/PM columns.
               </CardDescription>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Badge variant="success">{transformationStats.reliableCount} ready</Badge>
               {transformationStats.reviewCount > 0 ? (
                 <Badge variant="warning">{transformationStats.reviewCount} flagged for review</Badge>
@@ -359,8 +360,8 @@ export function AttendanceRecordsPage() {
             </div>
           </div>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-3">
-          <div className="sm:col-span-2">
+        <CardContent className="grid gap-4 px-4 py-3.5 lg:grid-cols-12 lg:items-end">
+          <div className="lg:col-span-5">
             <label htmlFor="csc-transform-mode" className="block text-xs font-medium text-slate-700">
               Display Format
             </label>
@@ -376,7 +377,7 @@ export function AttendanceRecordsPage() {
                   },
                 })
               }
-              className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
             >
               {Object.entries(DTR_FORMAT_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
@@ -384,7 +385,51 @@ export function AttendanceRecordsPage() {
                 </option>
               ))}
             </select>
-            <label className="mt-3 flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 lg:col-span-3">
+            <div>
+              <label htmlFor="lunch-start" className="block text-xs font-medium text-slate-700">
+                Lunch Out (optional)
+              </label>
+              <input
+                id="lunch-start"
+                type="time"
+                disabled={!hasLunchBreak}
+                value={state.transformationConfig.lunchStart}
+                onChange={(e) => {
+                  if (e.target.value) lastLunchRef.current.lunchStart = e.target.value
+                  dispatch({
+                    type: 'SET_TRANSFORMATION_CONFIG',
+                    payload: { ...state.transformationConfig, lunchStart: e.target.value },
+                  })
+                }}
+                className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+              />
+            </div>
+            <div>
+              <label htmlFor="lunch-end" className="block text-xs font-medium text-slate-700">
+                Lunch In (optional)
+              </label>
+              <input
+                id="lunch-end"
+                type="time"
+                disabled={!hasLunchBreak}
+                value={state.transformationConfig.lunchEnd}
+                onChange={(e) => {
+                  if (e.target.value) lastLunchRef.current.lunchEnd = e.target.value
+                  dispatch({
+                    type: 'SET_TRANSFORMATION_CONFIG',
+                    payload: { ...state.transformationConfig, lunchEnd: e.target.value },
+                  })
+                }}
+                className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+              />
+            </div>
+          </div>
+
+          <div className="lg:col-span-4 lg:pb-1.5">
+            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
                 checked={hasLunchBreak}
@@ -422,67 +467,31 @@ export function AttendanceRecordsPage() {
                     })
                   }
                 }}
-                className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-slate-900"
               />
               <span>
-                Include lunch break (optional) — uncheck to count full shift hours without lunch deduction
+                Include lunch break (optional) — uncheck to count full shift hours without lunch
+                deduction.
               </span>
             </label>
           </div>
+        </CardContent>
+      </ContentCard>
 
-          <div className="grid grid-cols-2 gap-2">
+      {/* 5. Attendance Records Table (Primary Focus) */}
+      <ContentCard>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <label htmlFor="lunch-start" className="block text-xs font-medium text-slate-700">
-                Lunch Out (optional)
-              </label>
-              <input
-                id="lunch-start"
-                type="time"
-                disabled={!hasLunchBreak}
-                value={state.transformationConfig.lunchStart}
-                onChange={(e) => {
-                  if (e.target.value) lastLunchRef.current.lunchStart = e.target.value
-                  dispatch({
-                    type: 'SET_TRANSFORMATION_CONFIG',
-                    payload: { ...state.transformationConfig, lunchStart: e.target.value },
-                  })
-                }}
-                className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
-              />
-            </div>
-            <div>
-              <label htmlFor="lunch-end" className="block text-xs font-medium text-slate-700">
-                Lunch In (optional)
-              </label>
-              <input
-                id="lunch-end"
-                type="time"
-                disabled={!hasLunchBreak}
-                value={state.transformationConfig.lunchEnd}
-                onChange={(e) => {
-                  if (e.target.value) lastLunchRef.current.lunchEnd = e.target.value
-                  dispatch({
-                    type: 'SET_TRANSFORMATION_CONFIG',
-                    payload: { ...state.transformationConfig, lunchEnd: e.target.value },
-                  })
-                }}
-                className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
-              />
+              <CardTitle>
+                {selectedEmployee.name} — Attendance Records ({filteredRecords.length} row(s))
+              </CardTitle>
+              <CardDescription>
+                Original Excel Time In/Out values remain preserved whenever manual corrections or
+                CSC AM/PM overrides are saved.
+              </CardDescription>
             </div>
           </div>
-        </CardContent>
-      </Card>
-
-      {/* Attendance Preview & Correction Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            {selectedEmployee.name} — Attendance Preview ({filteredRecords.length} row(s))
-          </CardTitle>
-          <CardDescription>
-            Original Excel Time In/Out values remain preserved whenever manual corrections or CSC
-            AM/PM overrides are entered.
-          </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {filteredRecords.length === 0 ? (
@@ -490,249 +499,236 @@ export function AttendanceRecordsPage() {
               No attendance entries match the selected month and filter.
             </div>
           ) : (
-            <div
-              tabIndex={0}
-              role="region"
-              aria-label="Employee monthly attendance preview"
-              className="max-h-[34rem] overflow-auto"
+            <DataTable
+              ariaLabel="Employee monthly attendance preview"
+              maxHeightClassName="max-h-[38rem]"
             >
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
-                  <tr>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Date
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Day
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Source In / Out
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Active In / Out
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Worked Hours
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      CSC Form 48 Interpretation
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Status
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
-                  {filteredRecords.map((rec) => {
-                    const cscPreview = evaluateCscTransformation(rec, state.transformationConfig)
-                    const effectiveHours = getEffectiveWorkedHours(rec, state.transformationConfig)
-                    const isEditing = editingRecordId === rec.id
-                    const activeIn = rec.correctedTimeIn ?? rec.normalizedTimeInDisplay ?? rec.normalizedTimeIn
-                    const activeOut = rec.correctedTimeOut ?? rec.normalizedTimeOutDisplay ?? rec.normalizedTimeOut
+              <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                <tr>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Date
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Day
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Source In / Out
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Active In / Out
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Worked Hours
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    CSC Form 48 Interpretation
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Status
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 bg-white">
+                {filteredRecords.map((rec) => {
+                  const cscPreview = evaluateCscTransformation(rec, state.transformationConfig)
+                  const effectiveHours = getEffectiveWorkedHours(rec, state.transformationConfig)
+                  const isEditing = editingRecordId === rec.id
+                  const activeIn =
+                    rec.correctedTimeIn ?? rec.normalizedTimeInDisplay ?? rec.normalizedTimeIn
+                  const activeOut =
+                    rec.correctedTimeOut ?? rec.normalizedTimeOutDisplay ?? rec.normalizedTimeOut
 
-                    return (
-                      <tr
-                        key={rec.id}
-                        className={
-                          rec.status === 'incomplete' || rec.status === 'invalid'
-                            ? 'bg-amber-50/50'
-                            : rec.status === 'empty'
-                              ? 'bg-slate-50/40 text-slate-500'
-                              : 'hover:bg-slate-50'
-                        }
-                      >
-                        <td className="tabular-nums px-3 py-2.5 font-medium text-slate-900 whitespace-nowrap">
-                          {rec.date ?? rec.sourceDateRaw}
-                        </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">{rec.weekday ?? '—'}</td>
-                        <td className="tabular-nums px-3 py-2.5 text-slate-600 whitespace-nowrap">
-                          {rec.sourceTimeIn || rec.sourceTimeOut
-                            ? `${rec.sourceTimeIn ?? 'Missing'} → ${rec.sourceTimeOut ?? 'Missing'}`
-                            : '—'}
-                        </td>
-                        <td className="tabular-nums px-3 py-2.5 font-medium text-slate-900 whitespace-nowrap">
-                          {isEditing ? (
-                            <div className="flex flex-col gap-1.5 min-w-44">
-                              <div className="flex gap-1.5">
-                                <input
-                                  aria-label="Corrected Time In"
-                                  type="text"
-                                  placeholder="08:00"
-                                  value={editTimeIn}
-                                  onChange={(e) => setEditTimeIn(e.target.value)}
-                                  className="w-20 rounded border border-slate-300 px-2 py-1 text-xs"
-                                />
-                                <input
-                                  aria-label="Corrected Time Out"
-                                  type="text"
-                                  placeholder="16:00"
-                                  value={editTimeOut}
-                                  onChange={(e) => setEditTimeOut(e.target.value)}
-                                  className="w-20 rounded border border-slate-300 px-2 py-1 text-xs"
-                                />
-                              </div>
-                              <div className="grid grid-cols-2 gap-1">
-                                <input
-                                  aria-label="AM Arrival override"
-                                  type="text"
-                                  placeholder="AM In"
-                                  value={editAmIn}
-                                  onChange={(e) => setEditAmIn(e.target.value)}
-                                  className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px]"
-                                />
-                                <input
-                                  aria-label="AM Departure override"
-                                  type="text"
-                                  placeholder="AM Out"
-                                  value={editAmOut}
-                                  onChange={(e) => setEditAmOut(e.target.value)}
-                                  className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px]"
-                                />
-                                <input
-                                  aria-label="PM Arrival override"
-                                  type="text"
-                                  placeholder="PM In"
-                                  value={editPmIn}
-                                  onChange={(e) => setEditPmIn(e.target.value)}
-                                  className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px]"
-                                />
-                                <input
-                                  aria-label="PM Departure override"
-                                  type="text"
-                                  placeholder="PM Out"
-                                  value={editPmOut}
-                                  onChange={(e) => setEditPmOut(e.target.value)}
-                                  className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px]"
-                                />
-                              </div>
+                  return (
+                    <tr
+                      key={rec.id}
+                      className={
+                        rec.status === 'incomplete' || rec.status === 'invalid'
+                          ? 'bg-amber-50/50'
+                          : rec.status === 'empty'
+                            ? 'bg-slate-50/40 text-slate-500'
+                            : 'hover:bg-slate-50'
+                      }
+                    >
+                      <td className="tabular-nums px-3 py-2.5 font-medium text-slate-900 whitespace-nowrap">
+                        {rec.date ?? rec.sourceDateRaw}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">{rec.weekday ?? '—'}</td>
+                      <td className="tabular-nums px-3 py-2.5 text-slate-600 whitespace-nowrap">
+                        {rec.sourceTimeIn || rec.sourceTimeOut
+                          ? `${rec.sourceTimeIn ?? 'Missing'} → ${rec.sourceTimeOut ?? 'Missing'}`
+                          : '—'}
+                      </td>
+                      <td className="tabular-nums px-3 py-2.5 font-medium text-slate-900 whitespace-nowrap">
+                        {isEditing ? (
+                          <div className="flex min-w-44 flex-col gap-1.5">
+                            <div className="flex gap-1.5">
                               <input
-                                aria-label="Correction note"
+                                aria-label="Corrected Time In"
                                 type="text"
-                                placeholder="Reason / note"
-                                value={editNote}
-                                onChange={(e) => setEditNote(e.target.value)}
-                                className="rounded border border-slate-300 px-2 py-1 text-[11px]"
+                                placeholder="08:00"
+                                value={editTimeIn}
+                                onChange={(e) => setEditTimeIn(e.target.value)}
+                                className="w-20 rounded border border-slate-300 px-2 py-1 text-xs"
+                              />
+                              <input
+                                aria-label="Corrected Time Out"
+                                type="text"
+                                placeholder="16:00"
+                                value={editTimeOut}
+                                onChange={(e) => setEditTimeOut(e.target.value)}
+                                className="w-20 rounded border border-slate-300 px-2 py-1 text-xs"
                               />
                             </div>
-                          ) : activeIn || activeOut ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              <span>
-                                {activeIn ?? 'Missing'} → {activeOut ?? 'Missing'}
-                              </span>
-                              {rec.isManuallyEdited ? (
-                                <Badge variant="info">Edited</Badge>
-                              ) : null}
-                            </span>
-                          ) : (
-                            '—'
-                          )}
-                        </td>
-                        <td className="tabular-nums px-3 py-2.5 whitespace-nowrap">
-                          {effectiveHours !== null ? (
-                            <span>
-                              {effectiveHours.toFixed(2)}
-                              {rec.calculatedHours !== null &&
-                              Math.abs(rec.calculatedHours - effectiveHours) > 0.001 ? (
-                                <span className="ml-1 text-[10px] text-slate-400">
-                                  ({rec.calculatedHours.toFixed(2)} raw)
-                                </span>
-                              ) : null}
-                            </span>
-                          ) : (
-                            '—'
-                          )}
-                        </td>
-                        <td className="min-w-52 px-3 py-2.5">
-                          {cscPreview.isEmpty ? (
-                            <span className="text-slate-400">No attendance log</span>
-                          ) : cscPreview.isReliable ? (
-                            <span className="tabular-nums text-slate-800" title={cscPreview.message}>
-                              {state.transformationConfig.mode === 'simple'
-                                ? cscPreview.timeIn
-                                  ? `In ${cscPreview.timeIn}–${cscPreview.timeOut ?? '?'}`
-                                  : ''
-                                : [
-                                    cscPreview.amArrival
-                                      ? `AM ${cscPreview.amArrival}–${cscPreview.amDeparture ?? '?'}`
-                                      : null,
-                                    cscPreview.pmArrival
-                                      ? `PM ${cscPreview.pmArrival}–${cscPreview.pmDeparture ?? '?'}`
-                                      : null,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' | ')}
-                            </span>
-                          ) : (
-                            <span className="text-amber-800">{cscPreview.message}</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          {rec.status === 'complete' ? (
-                            <Badge variant="success">Complete</Badge>
-                          ) : rec.status === 'empty' ? (
-                            <Badge variant="neutral">Empty</Badge>
-                          ) : (
-                            <Badge variant="warning">
-                              <AlertTriangle className="h-3 w-3" aria-hidden={true} />
-                              {rec.status === 'incomplete' ? 'Incomplete' : 'Invalid'}
-                            </Badge>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 whitespace-nowrap">
-                          {isEditing ? (
-                            <div className="flex items-center gap-1">
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                onClick={() => saveEditRow(rec)}
-                              >
-                                <Check className="h-3.5 w-3.5" aria-hidden={true} />
-                                Save
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => setEditingRecordId(null)}
-                              >
-                                <X className="h-3.5 w-3.5" aria-hidden={true} />
-                              </Button>
+                            <div className="grid grid-cols-2 gap-1">
+                              <input
+                                aria-label="AM Arrival override"
+                                type="text"
+                                placeholder="AM In"
+                                value={editAmIn}
+                                onChange={(e) => setEditAmIn(e.target.value)}
+                                className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px]"
+                              />
+                              <input
+                                aria-label="AM Departure override"
+                                type="text"
+                                placeholder="AM Out"
+                                value={editAmOut}
+                                onChange={(e) => setEditAmOut(e.target.value)}
+                                className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px]"
+                              />
+                              <input
+                                aria-label="PM Arrival override"
+                                type="text"
+                                placeholder="PM In"
+                                value={editPmIn}
+                                onChange={(e) => setEditPmIn(e.target.value)}
+                                className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px]"
+                              />
+                              <input
+                                aria-label="PM Departure override"
+                                type="text"
+                                placeholder="PM Out"
+                                value={editPmOut}
+                                onChange={(e) => setEditPmOut(e.target.value)}
+                                className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px]"
+                              />
                             </div>
-                          ) : (
-                            <div className="flex items-center gap-1">
+                            <input
+                              aria-label="Correction note"
+                              type="text"
+                              placeholder="Reason / note"
+                              value={editNote}
+                              onChange={(e) => setEditNote(e.target.value)}
+                              className="rounded border border-slate-300 px-2 py-1 text-[11px]"
+                            />
+                          </div>
+                        ) : activeIn || activeOut ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span>
+                              {activeIn ?? 'Missing'} → {activeOut ?? 'Missing'}
+                            </span>
+                            {rec.isManuallyEdited ? <Badge variant="info">Edited</Badge> : null}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="tabular-nums px-3 py-2.5 whitespace-nowrap">
+                        {effectiveHours !== null ? (
+                          <span>
+                            {effectiveHours.toFixed(2)}
+                            {rec.calculatedHours !== null &&
+                            Math.abs(rec.calculatedHours - effectiveHours) > 0.001 ? (
+                              <span className="ml-1 text-[10px] text-slate-400">
+                                ({rec.calculatedHours.toFixed(2)} raw)
+                              </span>
+                            ) : null}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="min-w-52 px-3 py-2.5">
+                        {cscPreview.isEmpty ? (
+                          <span className="text-slate-400">No attendance log</span>
+                        ) : cscPreview.isReliable ? (
+                          <span className="tabular-nums text-slate-800" title={cscPreview.message}>
+                            {state.transformationConfig.mode === 'simple'
+                              ? cscPreview.timeIn
+                                ? `In ${cscPreview.timeIn}–${cscPreview.timeOut ?? '?'}`
+                                : ''
+                              : [
+                                  cscPreview.amArrival
+                                    ? `AM ${cscPreview.amArrival}–${cscPreview.amDeparture ?? '?'}`
+                                    : null,
+                                  cscPreview.pmArrival
+                                    ? `PM ${cscPreview.pmArrival}–${cscPreview.pmDeparture ?? '?'}`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' | ')}
+                          </span>
+                        ) : (
+                          <span className="text-amber-800">{cscPreview.message}</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <StatusBadge status={rec.status} showIcon={rec.status === 'incomplete' || rec.status === 'invalid'} />
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        {isEditing ? (
+                          <div className="flex items-center gap-1">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onClick={() => saveEditRow(rec)}
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden={true} />
+                              Save
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setEditingRecordId(null)}
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden={true} />
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Edit attendance for ${rec.date ?? rec.sourceDateRaw}`}
+                              onClick={() => startEditRow(rec)}
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
+                              Edit
+                            </Button>
+                            {rec.isManuallyEdited ? (
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                aria-label={`Edit attendance for ${rec.date ?? rec.sourceDateRaw}`}
-                                onClick={() => startEditRow(rec)}
+                                aria-label={`Reset ${rec.date ?? rec.sourceDateRaw} to source`}
+                                onClick={() => resetEditRow(rec)}
                               >
-                                <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
-                                Edit
+                                <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
                               </Button>
-                              {rec.isManuallyEdited ? (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  aria-label={`Reset ${rec.date ?? rec.sourceDateRaw} to source`}
-                                  onClick={() => resetEditRow(rec)}
-                                >
-                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
-                                </Button>
-                              ) : null}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+                            ) : null}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </DataTable>
           )}
         </CardContent>
-      </Card>
-    </div>
+      </ContentCard>
+    </PageLayout>
   )
 }

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { ActionToolbar } from './ActionToolbar.tsx'
 
 export interface PageHeaderProps {
   title: string
@@ -8,20 +9,22 @@ export interface PageHeaderProps {
 
 export function PageHeader({ title, description, actions }: PageHeaderProps) {
   return (
-    <header className="flex flex-col gap-3 border-b border-slate-200 pb-5 sm:flex-row sm:items-center sm:justify-between">
+    <header className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">
         <h1
           id="page-heading"
           tabIndex={-1}
-          className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl"
+          className="text-lg font-semibold tracking-tight text-slate-900 sm:text-xl"
         >
           {title}
         </h1>
         {description ? (
-          <p className="mt-1 max-w-2xl text-sm text-slate-600">{description}</p>
+          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-slate-600 sm:text-sm">
+            {description}
+          </p>
         ) : null}
       </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actions ? <ActionToolbar className="shrink-0">{actions}</ActionToolbar> : null}
     </header>
   )
 }

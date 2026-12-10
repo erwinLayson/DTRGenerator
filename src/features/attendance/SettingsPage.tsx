@@ -10,6 +10,7 @@ import {
   ConfirmDialog,
   ErrorState,
   PageHeader,
+  PageLayout,
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
@@ -102,7 +103,7 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <PageLayout>
       <PageHeader
         title="Application Settings"
         description="Configure default working hours, undertime calculation rules, and CSC Form No. 48 signatory defaults for this browser session."
@@ -531,6 +532,6 @@ export function SettingsPage() {
         onConfirm={handleConfirmReset}
         onCancel={() => setResetDialogOpen(false)}
       />
-    </div>
+    </PageLayout>
   )
 }

@@ -3,6 +3,7 @@ import {
   ArrowRight,
   CalendarDays,
   CheckCircle2,
+  Clock,
   FileSpreadsheet,
   Info,
   RefreshCw,
@@ -14,14 +15,20 @@ import { Link } from 'react-router-dom'
 import {
   Badge,
   Button,
-  Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
+  ContentCard,
+  DataTable,
   EmptyState,
   ErrorState,
+  FilterPanel,
   PageHeader,
+  PageLayout,
+  SectionHeader,
+  StatCard,
+  StatusBadge,
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
@@ -31,6 +38,7 @@ import type {
   RawAttendanceRow,
   UploadedWorkbook,
 } from '../../types/index.ts'
+import { formatFileSize, formatTimestamp } from '../../utils/format.ts'
 import { detectColumnMapping, validateColumnMapping } from './columnDetection.ts'
 
 type GenericTab = 'normalized' | 'flagged' | 'raw'
@@ -87,6 +95,10 @@ function SksuWorkbookInspector({ workbook }: { workbook: UploadedWorkbook }) {
     () => state.sourceAttendanceRecords.filter((r) => r.fileId === workbook.id),
     [state.sourceAttendanceRecords, workbook.id],
   )
+  const fileIssues = useMemo(
+    () => state.importIssues.filter((issue) => issue.fileId === workbook.id),
+    [state.importIssues, workbook.id],
+  )
 
   if (!sksuData) return null
 
@@ -103,137 +115,187 @@ function SksuWorkbookInspector({ workbook }: { workbook: UploadedWorkbook }) {
 
   return (
     <div className="space-y-6">
-      {/* Structured Workbook Summary */}
-      <Card>
+      {/* 1. Workbook Information */}
+      <ContentCard>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <FileSpreadsheet className="h-4 w-4 text-slate-600" aria-hidden={true} />
-              <CardTitle>{workbook.fileName} — Structured TimeSheet Workbook</CardTitle>
+            <div className="flex min-w-0 items-center gap-2">
+              <FileSpreadsheet className="h-4 w-4 shrink-0 text-slate-600" aria-hidden={true} />
+              <CardTitle className="truncate">{workbook.fileName}</CardTitle>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Badge variant="info">Reference Year: {sksuData.referenceYear}</Badge>
-              <Badge variant="success">{completeCount} complete</Badge>
-              {incompleteCount > 0 ? (
-                <Badge variant="warning">{incompleteCount} incomplete/flagged</Badge>
-              ) : null}
-              <Badge variant="neutral">{emptyCount} empty/weekend</Badge>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="info">SKSU TimeSheet</Badge>
+              <Badge variant="neutral">Reference Year: {sksuData.referenceYear}</Badge>
+              <Badge variant="neutral">{formatFileSize(workbook.fileSize)}</Badge>
             </div>
           </div>
           <CardDescription>
-            Detected worksheets: {workbook.sheetNames.join(', ')}. Summary columns (S:Y) and the
-            Schedule worksheet are preserved separately and never mixed with daily attendance rows.
+            Uploaded {formatTimestamp(workbook.uploadedAt)} • Summary columns (S:Y) and Schedule
+            entries are isolated from daily attendance records.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <h3 className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
-            TimeSheet Group to Work Metadata Mapping
-          </h3>
-          <div
-            tabIndex={0}
-            role="region"
-            aria-label="Employee group mapping"
-            className="mt-3 overflow-x-auto rounded-md border border-slate-200"
-          >
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="bg-slate-100 text-slate-700">
-                <tr>
-                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                    TimeSheet Group
-                  </th>
-                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                    Matched Work Employee
-                  </th>
-                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                    TBI Project
-                  </th>
-                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                    Match Status
-                  </th>
-                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                    Manual Override
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white">
-                {sksuData.employeeGroups.map((group) => {
-                  const matchedMeta = sksuData.workMetadata.find(
-                    (w) => w.id === group.matchedWorkMetadataId,
-                  )
-                  return (
-                    <tr key={group.id}>
-                      <td className="px-3 py-2.5 font-semibold text-slate-900">
-                        {group.groupLabel}
-                      </td>
-                      <td className="px-3 py-2.5 font-medium text-slate-900">
-                        {matchedMeta?.fullName ?? 'Unmatched'}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-600">
-                        {matchedMeta?.tbiProject ?? '—'}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <Badge
-                          variant={
-                            group.matchConfidence === 'exact'
-                              ? 'success'
-                              : group.matchConfidence === 'manual'
-                                ? 'info'
-                                : 'warning'
-                          }
-                        >
-                          {group.matchConfidence}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <select
-                          aria-label={`Assign Work employee for ${group.groupLabel}`}
-                          value={group.matchedWorkMetadataId ?? ''}
-                          onChange={(e) => {
-                            dispatch({
-                              type: 'REASSIGN_SKSU_GROUP_EMPLOYEE',
-                              payload: {
-                                workbookId: workbook.id,
-                                groupId: group.id,
-                                workMetadataId: e.target.value,
-                              },
-                            })
-                            showToast({
-                              title: 'Employee mapping updated',
-                              description: `Updated mapping for TimeSheet group "${group.groupLabel}".`,
-                              variant: 'info',
-                            })
-                          }}
-                          className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
-                        >
-                          <option value="">— Unassigned —</option>
-                          {sksuData.workMetadata.map((meta) => (
-                            <option key={meta.id} value={meta.id}>
-                              {meta.fullName}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </CardContent>
-      </Card>
+      </ContentCard>
 
-      {/* Worksheet Inspection Tabs */}
-      <Card>
-        <CardHeader className="pb-0">
+      {/* 2. Import Summary and Validation Statistics */}
+      <section aria-label="Import summary statistics" className="space-y-3">
+        <SectionHeader title="Import Summary &amp; Validation Statistics" />
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Total Extracted Rows"
+            value={fileRecords.length}
+            meta={`${sksuData.employeeGroups.length} employee group(s)`}
+            icon={Table2}
+          />
+          <StatCard
+            label="Complete Logs"
+            value={completeCount}
+            meta="Valid Time In &amp; Time Out"
+            tone="success"
+            icon={CheckCircle2}
+          />
+          <StatCard
+            label="Incomplete / Flagged"
+            value={incompleteCount}
+            meta={fileIssues.length > 0 ? `${fileIssues.length} import issue(s)` : 'Needs review'}
+            tone={incompleteCount > 0 ? 'warning' : 'default'}
+            icon={AlertTriangle}
+          />
+          <StatCard
+            label="Empty / Weekend Rows"
+            value={emptyCount}
+            meta="Preserved without fabrication"
+            icon={Clock}
+          />
+        </div>
+      </section>
+
+      {/* 3. Worksheet Information */}
+      <ContentCard>
+        <CardHeader>
+          <CardTitle>Worksheet Information</CardTitle>
+          <CardDescription>
+            Detected {workbook.sheetNames.length} worksheet(s) in {workbook.fileName}.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-3">
+          {workbook.sheetNames.map((name) => {
+            const sheet = workbook.sheets[name]
+            return (
+              <div
+                key={name}
+                className="flex items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-slate-900">{name}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {sheet?.isEmpty ? 'Empty worksheet' : `${sheet?.rowCount ?? 0} row(s)`}
+                  </p>
+                </div>
+                <Badge variant={sheet?.isEmpty ? 'neutral' : 'info'}>
+                  {sheet?.isEmpty ? 'Empty' : 'Active'}
+                </Badge>
+              </div>
+            )
+          })}
+        </CardContent>
+      </ContentCard>
+
+      {/* 4. Employee Mapping */}
+      <ContentCard>
+        <CardHeader>
+          <CardTitle>Employee Mapping</CardTitle>
+          <CardDescription>
+            TimeSheet column groups matched automatically to Work worksheet personnel metadata.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-0">
+          <DataTable ariaLabel="Employee group mapping" maxHeightClassName="max-h-96">
+            <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+              <tr>
+                <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
+                  TimeSheet Group
+                </th>
+                <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
+                  Matched Work Employee
+                </th>
+                <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
+                  TBI Project
+                </th>
+                <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
+                  Match Status
+                </th>
+                <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
+                  Manual Override
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 bg-white">
+              {sksuData.employeeGroups.map((group) => {
+                const matchedMeta = sksuData.workMetadata.find(
+                  (w) => w.id === group.matchedWorkMetadataId,
+                )
+                return (
+                  <tr key={group.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-2.5 font-semibold text-slate-900 whitespace-nowrap">
+                      {group.groupLabel}
+                    </td>
+                    <td className="px-4 py-2.5 font-medium text-slate-900">
+                      {matchedMeta?.fullName ?? 'Unmatched'}
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-600">
+                      {matchedMeta?.tbiProject ?? '—'}
+                    </td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      <StatusBadge status={group.matchConfidence} />
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <select
+                        aria-label={`Assign Work employee for ${group.groupLabel}`}
+                        value={group.matchedWorkMetadataId ?? ''}
+                        onChange={(e) => {
+                          dispatch({
+                            type: 'REASSIGN_SKSU_GROUP_EMPLOYEE',
+                            payload: {
+                              workbookId: workbook.id,
+                              groupId: group.id,
+                              workMetadataId: e.target.value,
+                            },
+                          })
+                          showToast({
+                            title: 'Employee mapping updated',
+                            description: `Updated mapping for TimeSheet group "${group.groupLabel}".`,
+                            variant: 'info',
+                          })
+                        }}
+                        className="w-full max-w-xs rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                      >
+                        <option value="">— Unassigned —</option>
+                        {sksuData.workMetadata.map((meta) => (
+                          <option key={meta.id} value={meta.id}>
+                            {meta.fullName}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </DataTable>
+        </CardContent>
+      </ContentCard>
+
+      {/* 5. Imported Records & Validation Issues */}
+      <ContentCard>
+        <CardHeader className="pb-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <CardTitle>Worksheet Data Explorer</CardTitle>
+              <CardTitle>Imported Records &amp; Validation Issues</CardTitle>
               <CardDescription>
-                Inspect extracted TimeSheet logs, Work metadata, Schedule entries, and S:Y summary
-                values.
+                Inspect TimeSheet logs, Work metadata, Schedule entries, and S:Y summary cells.
               </CardDescription>
             </div>
-            <div className="flex flex-wrap gap-1.5 pb-3 sm:pb-0">
+            <div className="flex flex-wrap gap-1.5">
               <Button
                 variant={sksuTab === 'timesheet' ? 'primary' : 'outline'}
                 size="sm"
@@ -271,212 +333,195 @@ function SksuWorkbookInspector({ workbook }: { workbook: UploadedWorkbook }) {
 
         <CardContent className="p-0">
           {sksuTab === 'timesheet' ? (
-            <>
-              <div
-                tabIndex={0}
-                role="region"
-                aria-label="Extracted TimeSheet attendance logs"
-                className="max-h-[28rem] overflow-auto"
-              >
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
-                    <tr>
-                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                        Row
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                        Group
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                        Date
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                        Weekday
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                        Source Time In
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                        Source Time Out
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                        TS Hours
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                        Status
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                        Notes
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 bg-white">
-                    {fileRecords.slice(sliceStart, sliceEnd).map((rec) => (
-                      <tr
-                        key={rec.id}
-                        className={
-                          rec.status === 'incomplete' || rec.status === 'invalid'
-                            ? 'bg-amber-50/50'
-                            : rec.status === 'empty'
-                              ? 'bg-slate-50/40 text-slate-500'
-                              : 'hover:bg-slate-50'
-                        }
+            <DataTable
+              ariaLabel="Extracted TimeSheet attendance logs"
+              maxHeightClassName="max-h-[28rem]"
+              footer={
+                fileRecords.length > PAGE_SIZE ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600">
+                    <p className="tabular-nums">
+                      Showing {sliceStart + 1}–{Math.min(sliceEnd, fileRecords.length)} of{' '}
+                      {fileRecords.length} rows
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
                       >
-                        <td className="tabular-nums px-3 py-2 font-medium text-slate-500">
-                          {rec.rowIndex}
-                        </td>
-                        <td className="px-3 py-2 font-medium text-slate-900">
-                          {rec.employeeGroupLabel}
-                        </td>
-                        <td className="tabular-nums px-3 py-2 whitespace-nowrap">
-                          {rec.date ?? rec.sourceDateRaw}
-                        </td>
-                        <td className="px-3 py-2 whitespace-nowrap">{rec.weekday ?? '—'}</td>
-                        <td className="tabular-nums px-3 py-2 whitespace-nowrap">
-                          {rec.normalizedTimeInDisplay ?? rec.sourceTimeIn ?? '—'}
-                        </td>
-                        <td className="tabular-nums px-3 py-2 whitespace-nowrap">
-                          {rec.normalizedTimeOutDisplay ?? rec.sourceTimeOut ?? '—'}
-                        </td>
-                        <td className="tabular-nums px-3 py-2 whitespace-nowrap">
-                          {rec.calculatedHours !== null ? rec.calculatedHours.toFixed(2) : '—'}
-                        </td>
-                        <td className="px-3 py-2 whitespace-nowrap">
-                          {rec.status === 'complete' ? (
-                            <Badge variant="success">Complete</Badge>
-                          ) : rec.status === 'empty' ? (
-                            <Badge variant="neutral">Empty</Badge>
-                          ) : (
-                            <Badge variant="warning">
-                              {rec.status === 'incomplete' ? 'Incomplete' : 'Invalid'}
-                            </Badge>
-                          )}
-                        </td>
-                        <td className="min-w-52 px-3 py-2">
-                          {rec.flagMessages.length > 0 ? rec.flagMessages.join(' ') : '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {fileRecords.length > PAGE_SIZE ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600">
-                  <p className="tabular-nums">
-                    Showing {sliceStart + 1}–{Math.min(sliceEnd, fileRecords.length)} of{' '}
-                    {fileRecords.length} rows
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={safePage <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    >
-                      Previous
-                    </Button>
-                    <span className="tabular-nums font-medium text-slate-800">
-                      Page {safePage} of {totalPages}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={safePage >= totalPages}
-                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    >
-                      Next
-                    </Button>
+                        Previous
+                      </Button>
+                      <span className="tabular-nums font-medium text-slate-800">
+                        Page {safePage} of {totalPages}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      >
+                        Next
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ) : null}
-            </>
+                ) : null
+              }
+            >
+              <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                <tr>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Row
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Group
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Date
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Weekday
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Source Time In
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Source Time Out
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    TS Hours
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Status
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Validation Notes
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 bg-white">
+                {fileRecords.slice(sliceStart, sliceEnd).map((rec) => (
+                  <tr
+                    key={rec.id}
+                    className={
+                      rec.status === 'incomplete' || rec.status === 'invalid'
+                        ? 'bg-amber-50/50'
+                        : rec.status === 'empty'
+                          ? 'bg-slate-50/40 text-slate-500'
+                          : 'hover:bg-slate-50'
+                    }
+                  >
+                    <td className="tabular-nums px-3 py-2 font-medium text-slate-500">
+                      {rec.rowIndex}
+                    </td>
+                    <td className="px-3 py-2 font-medium text-slate-900 whitespace-nowrap">
+                      {rec.employeeGroupLabel}
+                    </td>
+                    <td className="tabular-nums px-3 py-2 whitespace-nowrap">
+                      {rec.date ?? rec.sourceDateRaw}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">{rec.weekday ?? '—'}</td>
+                    <td className="tabular-nums px-3 py-2 whitespace-nowrap">
+                      {rec.normalizedTimeInDisplay ?? rec.sourceTimeIn ?? '—'}
+                    </td>
+                    <td className="tabular-nums px-3 py-2 whitespace-nowrap">
+                      {rec.normalizedTimeOutDisplay ?? rec.sourceTimeOut ?? '—'}
+                    </td>
+                    <td className="tabular-nums px-3 py-2 whitespace-nowrap">
+                      {rec.calculatedHours !== null ? rec.calculatedHours.toFixed(2) : '—'}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <StatusBadge status={rec.status} />
+                    </td>
+                    <td className="min-w-52 px-3 py-2 text-slate-600">
+                      {rec.flagMessages.length > 0 ? rec.flagMessages.join(' ') : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </DataTable>
           ) : null}
 
           {sksuTab === 'work' ? (
-            <div tabIndex={0} role="region" aria-label="Work metadata" className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="bg-slate-100 text-slate-700">
-                  <tr>
-                    <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
-                      Row
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
-                      Name (Work Sheet)
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
-                      TBI Project
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
-                      Capstone / Thesis (SKSU)
-                    </th>
+            <DataTable ariaLabel="Work metadata" maxHeightClassName="max-h-96">
+              <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                <tr>
+                  <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
+                    Row
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
+                    Name (Work Sheet)
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
+                    TBI Project
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-4 py-2.5 font-semibold">
+                    Capstone / Thesis (SKSU)
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 bg-white">
+                {sksuData.workMetadata.map((item) => (
+                  <tr key={item.id} className="hover:bg-slate-50/70">
+                    <td className="tabular-nums px-4 py-2.5 text-slate-500">{item.rowIndex}</td>
+                    <td className="px-4 py-2.5 font-semibold text-slate-900">{item.fullName}</td>
+                    <td className="px-4 py-2.5 text-slate-700">{item.tbiProject ?? '—'}</td>
+                    <td className="px-4 py-2.5 text-slate-600">{item.capstoneTitle ?? '—'}</td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
-                  {sksuData.workMetadata.map((item) => (
-                    <tr key={item.id}>
-                      <td className="tabular-nums px-4 py-2.5 text-slate-500">{item.rowIndex}</td>
-                      <td className="px-4 py-2.5 font-semibold text-slate-900">{item.fullName}</td>
-                      <td className="px-4 py-2.5 text-slate-700">{item.tbiProject ?? '—'}</td>
-                      <td className="px-4 py-2.5 text-slate-600">{item.capstoneTitle ?? '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                ))}
+              </tbody>
+            </DataTable>
           ) : null}
 
           {sksuTab === 'schedule' ? (
             <div className="space-y-3 p-4">
-              <div className="flex items-start gap-2 rounded-md border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900">
+              <div className="flex items-start gap-2 rounded border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900">
                 <CalendarDays className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" aria-hidden={true} />
                 <span>
                   The <strong>Schedule</strong> worksheet is preserved for reference only and is
                   never treated as employee attendance logs.
                 </span>
               </div>
-              <div
-                tabIndex={0}
-                role="region"
-                aria-label="Schedule worksheet entries"
-                className="max-h-96 overflow-auto rounded-md border border-slate-200"
+              <DataTable
+                ariaLabel="Schedule worksheet entries"
+                maxHeightClassName="max-h-96"
+                bordered
               >
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="sticky top-0 bg-slate-100 text-slate-700">
-                    <tr>
-                      <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
-                        Row
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
-                        Normalized Date
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
-                        Source Label
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
-                        Weekday
-                      </th>
+                <thead className="sticky top-0 bg-slate-100 text-slate-700">
+                  <tr>
+                    <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
+                      Row
+                    </th>
+                    <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
+                      Normalized Date
+                    </th>
+                    <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
+                      Source Label
+                    </th>
+                    <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
+                      Weekday
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 bg-white">
+                  {sksuData.scheduleEntries.map((entry) => (
+                    <tr key={entry.rowIndex} className="hover:bg-slate-50/70">
+                      <td className="tabular-nums px-4 py-2 text-slate-500">{entry.rowIndex}</td>
+                      <td className="tabular-nums px-4 py-2 font-medium text-slate-900">
+                        {entry.date ?? '—'}
+                      </td>
+                      <td className="px-4 py-2 text-slate-700">{entry.rawDate}</td>
+                      <td className="px-4 py-2 text-slate-600">{entry.weekday ?? '—'}</td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 bg-white">
-                    {sksuData.scheduleEntries.map((entry) => (
-                      <tr key={entry.rowIndex}>
-                        <td className="tabular-nums px-4 py-2 text-slate-500">{entry.rowIndex}</td>
-                        <td className="tabular-nums px-4 py-2 font-medium text-slate-900">
-                          {entry.date ?? '—'}
-                        </td>
-                        <td className="px-4 py-2 text-slate-700">{entry.rawDate}</td>
-                        <td className="px-4 py-2 text-slate-600">{entry.weekday ?? '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </DataTable>
             </div>
           ) : null}
 
           {sksuTab === 'summary' ? (
             <div className="space-y-3 p-4">
-              <div className="flex items-start gap-2 rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+              <div className="flex items-start gap-2 rounded border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden={true} />
                 <span>
                   Summary columns S:Y (Date Count reference:{' '}
@@ -484,52 +529,50 @@ function SksuWorkbookInspector({ workbook }: { workbook: UploadedWorkbook }) {
                   reference cells and are excluded from daily employee attendance parsing.
                 </span>
               </div>
-              <div tabIndex={0} role="region" aria-label="Excel summary reference" className="overflow-x-auto rounded-md border border-slate-200">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-slate-100 text-slate-700">
-                    <tr>
-                      <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
-                        Label (Col S)
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
-                        Required
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
-                        Cached Total
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
-                        Cached Remaining
-                      </th>
-                      <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
-                        Cached Days
-                      </th>
+              <DataTable ariaLabel="Excel summary reference" maxHeightClassName="max-h-96" bordered>
+                <thead className="bg-slate-100 text-slate-700">
+                  <tr>
+                    <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
+                      Label (Col S)
+                    </th>
+                    <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
+                      Required
+                    </th>
+                    <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
+                      Cached Total
+                    </th>
+                    <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
+                      Cached Remaining
+                    </th>
+                    <th scope="col" className="border-b border-slate-200 px-4 py-2 font-semibold">
+                      Cached Days
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 bg-white">
+                  {sksuData.summaryRows.map((row, idx) => (
+                    <tr key={`${row.label}-${idx}`} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-2 font-medium text-slate-900">{row.label}</td>
+                      <td className="tabular-nums px-4 py-2 text-slate-700">
+                        {row.requiredHours ?? '—'}
+                      </td>
+                      <td className="tabular-nums px-4 py-2 text-slate-700">
+                        {row.totalHours ?? '—'}
+                      </td>
+                      <td className="tabular-nums px-4 py-2 text-slate-700">
+                        {row.remainingHours ?? '—'}
+                      </td>
+                      <td className="tabular-nums px-4 py-2 text-slate-700">
+                        {row.remainingDays ?? '—'}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 bg-white">
-                    {sksuData.summaryRows.map((row, idx) => (
-                      <tr key={`${row.label}-${idx}`}>
-                        <td className="px-4 py-2 font-medium text-slate-900">{row.label}</td>
-                        <td className="tabular-nums px-4 py-2 text-slate-700">
-                          {row.requiredHours ?? '—'}
-                        </td>
-                        <td className="tabular-nums px-4 py-2 text-slate-700">
-                          {row.totalHours ?? '—'}
-                        </td>
-                        <td className="tabular-nums px-4 py-2 text-slate-700">
-                          {row.remainingHours ?? '—'}
-                        </td>
-                        <td className="tabular-nums px-4 py-2 text-slate-700">
-                          {row.remainingDays ?? '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </DataTable>
             </div>
           ) : null}
         </CardContent>
-      </Card>
+      </ContentCard>
     </div>
   )
 }
@@ -588,7 +631,7 @@ export function ImportedDataPage() {
 
   if (!activeWorkbook || !activeSheet) {
     return (
-      <div className="space-y-6">
+      <PageLayout>
         <PageHeader
           title="Imported Data"
           description="Inspect parsed worksheets, adjust column mappings, and review rows flagged during import."
@@ -613,18 +656,18 @@ export function ImportedDataPage() {
             </Link>
           }
         />
-      </div>
+      </PageLayout>
     )
   }
 
   if (activeWorkbook.kind === 'sksu_timesheet') {
     return (
-      <div className="space-y-6">
+      <PageLayout>
         <PageHeader
-          title="Imported Workbook Data"
-          description="Verify Work employee metadata, TimeSheet group mappings, Schedule entries, and flagged attendance logs."
+          title="Imported Data"
+          description="Verify workbook metadata, TimeSheet-to-Work employee mappings, and extracted attendance rows."
           actions={
-            <div className="flex flex-wrap items-center gap-2">
+            <>
               {state.workbooks.length > 1 ? (
                 <select
                   aria-label="Select active workbook"
@@ -632,7 +675,7 @@ export function ImportedDataPage() {
                   onChange={(e) =>
                     dispatch({ type: 'SET_ACTIVE_WORKBOOK', payload: e.target.value })
                   }
-                  className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+                  className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
                 >
                   {state.workbooks.map((wb) => (
                     <option key={wb.id} value={wb.id}>
@@ -647,12 +690,12 @@ export function ImportedDataPage() {
                   <ArrowRight className="h-4 w-4" aria-hidden={true} />
                 </Button>
               </Link>
-            </div>
+            </>
           }
         />
 
         <SksuWorkbookInspector workbook={activeWorkbook} />
-      </div>
+      </PageLayout>
     )
   }
 
@@ -699,12 +742,12 @@ export function ImportedDataPage() {
   const sliceEnd = sliceStart + PAGE_SIZE
 
   return (
-    <div className="space-y-6">
+    <PageLayout>
       <PageHeader
-        title="Imported Data & Column Mapping"
-        description="Select worksheets, verify detected attendance columns, and inspect normalized or flagged rows."
+        title="Imported Data &amp; Column Mapping"
+        description="Review workbook details, configure worksheet column mapping, and inspect normalized or flagged rows."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <>
             <Link to="/upload">
               <Button variant="outline" size="sm">
                 <Upload className="h-4 w-4" aria-hidden={true} />
@@ -714,28 +757,55 @@ export function ImportedDataPage() {
             <Link to="/employees">
               <Button variant="primary" size="sm">
                 Continue to Employees
+                <ArrowRight className="h-4 w-4" aria-hidden={true} />
               </Button>
             </Link>
-          </div>
+          </>
         }
       />
 
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <FileSpreadsheet className="h-4 w-4 text-slate-600" aria-hidden={true} />
-              <CardTitle>Workbook &amp; Worksheet Strategy</CardTitle>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="success">{validRows.length} valid row(s)</Badge>
-              {flaggedRows.length > 0 ? (
-                <Badge variant="warning">{flaggedRows.length} flagged row(s)</Badge>
-              ) : null}
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-5">
+      {/* 1. Workbook Information & 2. Import Summary Statistics */}
+      <section aria-label="Import summary statistics" className="space-y-3">
+        <SectionHeader
+          title="Workbook &amp; Import Summary"
+          description={`${activeWorkbook.fileName} • ${formatFileSize(activeWorkbook.fileSize)} • Uploaded ${formatTimestamp(activeWorkbook.uploadedAt)}`}
+        />
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            label="Worksheets"
+            value={activeWorkbook.sheetNames.length}
+            meta={`Active: ${activeWorkbook.selectedSheet}`}
+            icon={FileSpreadsheet}
+          />
+          <StatCard
+            label="Parsed Rows"
+            value={workbookRows.length}
+            meta="Normalized across active strategy"
+            icon={Table2}
+          />
+          <StatCard
+            label="Valid Rows"
+            value={validRows.length}
+            meta="Ready for employee grouping"
+            tone="success"
+            icon={CheckCircle2}
+          />
+          <StatCard
+            label="Flagged Rows"
+            value={flaggedRows.length}
+            meta={workbookIssues.length > 0 ? `${workbookIssues.length} diagnostic(s)` : 'No issues'}
+            tone={flaggedRows.length > 0 ? 'warning' : 'default'}
+            icon={AlertTriangle}
+          />
+        </div>
+      </section>
+
+      {/* 3. Worksheet Information & Strategy */}
+      <FilterPanel
+        title="Worksheet Configuration"
+        description="Choose the active workbook, worksheet, header row, and multi-sheet import behavior."
+      >
+        <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-3">
             <div>
               <label htmlFor="workbook-select" className="block text-xs font-medium text-slate-700">
@@ -748,7 +818,7 @@ export function ImportedDataPage() {
                   dispatch({ type: 'SET_ACTIVE_WORKBOOK', payload: e.target.value })
                   setPage(1)
                 }}
-                className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
               >
                 {state.workbooks.map((wb) => (
                   <option key={wb.id} value={wb.id}>
@@ -772,7 +842,7 @@ export function ImportedDataPage() {
                   })
                   setPage(1)
                 }}
-                className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
               >
                 {activeWorkbook.sheetNames.map((name) => {
                   const sheet = activeWorkbook.sheets[name]
@@ -803,7 +873,7 @@ export function ImportedDataPage() {
                   })
                   setPage(1)
                 }}
-                className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
               >
                 {Array.from({ length: maxHeaderRowOptions }, (_, idx) => (
                   <option key={idx} value={idx}>
@@ -814,8 +884,8 @@ export function ImportedDataPage() {
             </div>
           </div>
 
-          <div className="flex flex-col gap-4 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <fieldset className="space-y-1.5">
+          <div className="flex flex-col gap-3 border-t border-slate-200 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <fieldset className="space-y-1">
               <legend className="text-xs font-medium text-slate-700">
                 Multi-Worksheet Import Strategy
               </legend>
@@ -868,8 +938,8 @@ export function ImportedDataPage() {
               <span>Use worksheet name as employee when ID/Name column is unmapped</span>
             </label>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </FilterPanel>
 
       {!mappingValidation.valid ? (
         <ErrorState
@@ -887,7 +957,8 @@ export function ImportedDataPage() {
         />
       ) : null}
 
-      <Card>
+      {/* 4. Column Mapping */}
+      <ContentCard>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -922,7 +993,7 @@ export function ImportedDataPage() {
                     id={selectId}
                     value={value}
                     onChange={(e) => handleMappingChange(field.key, e.target.value)}
-                    className="block w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    className="block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                   >
                     <option value="">— Not mapped —</option>
                     {activeSheet.headers.map((header) => (
@@ -937,19 +1008,20 @@ export function ImportedDataPage() {
             })}
           </div>
         </CardContent>
-      </Card>
+      </ContentCard>
 
-      <Card>
-        <CardHeader className="pb-0">
+      {/* 5. Imported Records & Validation Issues */}
+      <ContentCard>
+        <CardHeader className="pb-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <CardTitle>Spreadsheet &amp; Validation Preview</CardTitle>
+              <CardTitle>Imported Records &amp; Validation Issues</CardTitle>
               <CardDescription>
                 Inspect normalized values or review flagged rows that require attention.
               </CardDescription>
             </div>
 
-            <div className="flex flex-wrap gap-1 pb-3 sm:pb-0">
+            <div className="flex flex-wrap gap-1.5">
               <Button
                 variant={activeTab === 'normalized' ? 'primary' : 'outline'}
                 size="sm"
@@ -993,161 +1065,174 @@ export function ImportedDataPage() {
                 : 'No rows available to display with the current worksheet mapping.'}
             </div>
           ) : activeTab === 'raw' ? (
-            <div
-              tabIndex={0}
-              role="region"
-              aria-label="Raw Excel worksheet preview"
-              className="max-h-[28rem] overflow-auto"
-            >
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
-                  <tr>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Excel Row
-                    </th>
-                    {activeSheet.headers.map((header) => (
-                      <th
-                        key={header}
-                        scope="col"
-                        className="border-b border-slate-200 px-3 py-2.5 font-semibold whitespace-nowrap"
+            <DataTable
+              ariaLabel="Raw Excel worksheet preview"
+              maxHeightClassName="max-h-[28rem]"
+              footer={
+                totalItems > PAGE_SIZE ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600">
+                    <p className="tabular-nums">
+                      Showing {sliceStart + 1}–{Math.min(sliceEnd, totalItems)} of {totalItems} rows
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
                       >
-                        {header}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
-                  {activeSheet.rows.slice(sliceStart, sliceEnd).map((row, idx) => {
-                    const excelRow = activeSheet.headerRowIndex + 2 + sliceStart + idx
-                    return (
-                      <tr key={excelRow} className="hover:bg-slate-50">
-                        <td className="tabular-nums px-3 py-2 font-medium text-slate-500">
-                          {excelRow}
-                        </td>
-                        {activeSheet.headers.map((header) => (
-                          <td
-                            key={header}
-                            className="max-w-52 truncate px-3 py-2 text-slate-800 whitespace-nowrap"
-                            title={String(row[header] ?? '')}
-                          >
-                            {row[header] !== undefined && row[header] !== ''
-                              ? String(row[header])
-                              : '—'}
-                          </td>
-                        ))}
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div
-              tabIndex={0}
-              role="region"
-              aria-label="Normalized attendance import preview"
-              className="max-h-[28rem] overflow-auto"
+                        Previous
+                      </Button>
+                      <span className="tabular-nums font-medium text-slate-800">
+                        Page {safePage} of {totalPages}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                ) : null
+              }
             >
-              <table className="w-full border-collapse text-left text-xs">
-                <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
-                  <tr>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Sheet / Row
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Employee ID
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Employee Name
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Normalized Date
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Normalized Time(s)
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Status
-                    </th>
-                    <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Validation Notes
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 bg-white">
-                  {currentTableRows.slice(sliceStart, sliceEnd).map((row) => (
-                    <tr
-                      key={row.id}
-                      className={row.status === 'invalid' ? 'bg-red-50/40' : 'hover:bg-slate-50'}
+              <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                <tr>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Excel Row
+                  </th>
+                  {activeSheet.headers.map((header) => (
+                    <th
+                      key={header}
+                      scope="col"
+                      className="border-b border-slate-200 px-3 py-2.5 font-semibold whitespace-nowrap"
                     >
-                      <td className="tabular-nums px-3 py-2 font-medium text-slate-600 whitespace-nowrap">
-                        {row.sheetName} #{row.rowIndex}
-                      </td>
-                      <td className="px-3 py-2 text-slate-800 whitespace-nowrap">
-                        {row.employeeCode ?? '—'}
-                      </td>
-                      <td className="px-3 py-2 font-medium text-slate-900 whitespace-nowrap">
-                        {row.employeeName ?? '—'}
-                      </td>
-                      <td className="tabular-nums px-3 py-2 text-slate-800 whitespace-nowrap">
-                        {row.normalizedDate ?? 'Invalid / Missing'}
-                      </td>
-                      <td className="tabular-nums px-3 py-2 text-slate-800 whitespace-nowrap">
-                        {formatSlotSummary(row)}
-                      </td>
-                      <td className="px-3 py-2 whitespace-nowrap">
-                        {row.status === 'valid' ? (
-                          <Badge variant="success">
-                            <CheckCircle2 className="h-3 w-3" aria-hidden={true} />
-                            Valid
-                          </Badge>
-                        ) : (
-                          <Badge variant="error">
-                            <AlertTriangle className="h-3 w-3" aria-hidden={true} />
-                            Flagged
-                          </Badge>
-                        )}
-                      </td>
-                      <td className="min-w-56 px-3 py-2 text-slate-700">
-                        {row.issues.length > 0 ? row.issues.join(' ') : 'OK'}
-                      </td>
-                    </tr>
+                      {header}
+                    </th>
                   ))}
-                </tbody>
-              </table>
-            </div>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 bg-white">
+                {activeSheet.rows.slice(sliceStart, sliceEnd).map((row, idx) => {
+                  const excelRow = activeSheet.headerRowIndex + 2 + sliceStart + idx
+                  return (
+                    <tr key={excelRow} className="hover:bg-slate-50">
+                      <td className="tabular-nums px-3 py-2 font-medium text-slate-500">
+                        {excelRow}
+                      </td>
+                      {activeSheet.headers.map((header) => (
+                        <td
+                          key={header}
+                          className="max-w-52 truncate px-3 py-2 text-slate-800 whitespace-nowrap"
+                          title={String(row[header] ?? '')}
+                        >
+                          {row[header] !== undefined && row[header] !== ''
+                            ? String(row[header])
+                            : '—'}
+                        </td>
+                      ))}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </DataTable>
+          ) : (
+            <DataTable
+              ariaLabel="Normalized attendance import preview"
+              maxHeightClassName="max-h-[28rem]"
+              footer={
+                totalItems > PAGE_SIZE ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600">
+                    <p className="tabular-nums">
+                      Showing {sliceStart + 1}–{Math.min(sliceEnd, totalItems)} of {totalItems} rows
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      >
+                        Previous
+                      </Button>
+                      <span className="tabular-nums font-medium text-slate-800">
+                        Page {safePage} of {totalPages}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                ) : null
+              }
+            >
+              <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                <tr>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Sheet / Row
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Employee ID
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Employee Name
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Normalized Date
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Normalized Time(s)
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Status
+                  </th>
+                  <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                    Validation Notes
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 bg-white">
+                {currentTableRows.slice(sliceStart, sliceEnd).map((row) => (
+                  <tr
+                    key={row.id}
+                    className={row.status === 'invalid' ? 'bg-red-50/40' : 'hover:bg-slate-50'}
+                  >
+                    <td className="tabular-nums px-3 py-2 font-medium text-slate-600 whitespace-nowrap">
+                      {row.sheetName} #{row.rowIndex}
+                    </td>
+                    <td className="px-3 py-2 text-slate-800 whitespace-nowrap">
+                      {row.employeeCode ?? '—'}
+                    </td>
+                    <td className="px-3 py-2 font-medium text-slate-900 whitespace-nowrap">
+                      {row.employeeName ?? '—'}
+                    </td>
+                    <td className="tabular-nums px-3 py-2 text-slate-800 whitespace-nowrap">
+                      {row.normalizedDate ?? 'Invalid / Missing'}
+                    </td>
+                    <td className="tabular-nums px-3 py-2 text-slate-800 whitespace-nowrap">
+                      {formatSlotSummary(row)}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <StatusBadge status={row.status === 'valid' ? 'valid' : 'flagged'} />
+                    </td>
+                    <td className="min-w-56 px-3 py-2 text-slate-700">
+                      {row.issues.length > 0 ? row.issues.join(' ') : 'OK'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </DataTable>
           )}
-
-          {totalItems > PAGE_SIZE ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-5 py-3 text-xs text-slate-600">
-              <p className="tabular-nums">
-                Showing {sliceStart + 1}–{Math.min(sliceEnd, totalItems)} of {totalItems} rows
-              </p>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={safePage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  Previous
-                </Button>
-                <span className="tabular-nums font-medium text-slate-800">
-                  Page {safePage} of {totalPages}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          ) : null}
         </CardContent>
-      </Card>
-    </div>
+      </ContentCard>
+    </PageLayout>
   )
 }
