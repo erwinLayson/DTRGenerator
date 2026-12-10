@@ -9,7 +9,7 @@
 
   html {
     font-family: var(--font-sans);
-    scrollbar-gutter: stable;
+    overflow-x: clip;
   }
 
   body {
@@ -98,6 +98,38 @@
 @media (prefers-reduced-motion: reduce) {
   .toast-enter {
     animation: none;
+  }
+}
+
+/* Hide visible vertical and horizontal scrollbars while keeping scrollability */
+html,
+body,
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+@supports not (scrollbar-width: none) {
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *::-webkit-scrollbar,
+  html::-webkit-scrollbar:horizontal,
+  body::-webkit-scrollbar:horizontal,
+  *::-webkit-scrollbar:horizontal,
+  html::-webkit-scrollbar:vertical,
+  body::-webkit-scrollbar:vertical,
+  *::-webkit-scrollbar:vertical {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  html::-webkit-scrollbar-button,
+  body::-webkit-scrollbar-button,
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
   }
 }
 

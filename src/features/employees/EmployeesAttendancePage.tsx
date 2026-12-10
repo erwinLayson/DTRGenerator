@@ -335,10 +335,13 @@ export function EmployeesAttendancePage() {
       />
 
       <div className="grid gap-6 xl:grid-cols-12 xl:items-start">
-        {/* Master Roster Rail (Left on xl:, Top on smaller viewports) */}
-        <aside aria-label="Employee roster" className="xl:col-span-4 space-y-3">
-          <ContentCard>
-            <CardHeader className="px-4 py-3.5">
+        {/* Master Roster Rail (Sticky Left on xl:, Top on smaller viewports) */}
+        <aside
+          aria-label="Employee roster"
+          className="space-y-3 xl:sticky xl:top-20 xl:col-span-4 xl:self-start"
+        >
+          <ContentCard className="flex flex-col xl:max-h-[calc(100dvh-6.25rem)]">
+            <CardHeader className="shrink-0 px-4 py-3.5">
               <div className="flex items-center justify-between gap-2">
                 <CardTitle className="text-sm">
                   Employees ({filteredEmployees.length}/{state.employees.length})
@@ -374,7 +377,7 @@ export function EmployeesAttendancePage() {
               </search>
             </CardHeader>
 
-            <CardContent className="max-h-[42rem] divide-y divide-slate-200 overflow-y-auto p-0">
+            <CardContent className="max-h-[24rem] divide-y divide-slate-200 overflow-y-auto p-0 xl:min-h-0 xl:max-h-none xl:flex-1">
               {filteredEmployees.length === 0 ? (
                 <div className="px-4 py-8 text-center text-xs text-slate-500">
                   No employees match your current filter.
