@@ -7,7 +7,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Badge,
@@ -31,7 +31,11 @@ import {
   evaluateCscTransformation,
   extractAvailableMonths,
   filterAttendanceByEmployeeAndMonth,
+  getEffectiveWorkedHours,
+  hasConfiguredLunch,
 } from './attendanceProcessing.ts'
+import { DEFAULT_TRANSFORMATION_CONFIG } from '../../utils/scheduleValidation.ts'
+import { DTR_FORMAT_LABELS } from '../dtr/cscForm48.ts'
 
 type StatusFilter = 'all' | 'logged' | 'flagged' | 'empty'
 
@@ -49,6 +53,18 @@ export function AttendanceRecordsPage() {
   const [editAmOut, setEditAmOut] = useState('')
   const [editPmIn, setEditPmIn] = useState('')
   const [editPmOut, setEditPmOut] = useState('')
+  const lastLunchRef = useRef({
+    lunchStart:
+      state.transformationConfig.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
+    lunchEnd: state.transformationConfig.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
+  })
+  const hasLunchBreak = Boolean(
+    state.transformationConfig.lunchStart || state.transformationConfig.lunchEnd,
+  )
+  const isLunchActive =
+    hasConfiguredLunch(state.transformationConfig) &&
+    state.transformationConfig.mode !== 'morning_only' &&
+    state.transformationConfig.mode !== 'afternoon_only'
 
   const selectedEmployee = useMemo(
     () =>
@@ -80,8 +96,8 @@ export function AttendanceRecordsPage() {
   }, [state.sourceAttendanceRecords, selectedEmployee, effectiveMonthSelection])
 
   const summary = useMemo(
-    () => computeAttendanceSummary(employeeMonthRecords),
-    [employeeMonthRecords],
+    () => computeAttendanceSummary(employeeMonthRecords, state.transformationConfig),
+    [employeeMonthRecords, state.transformationConfig],
   )
 
   const filteredRecords = useMemo(() => {
@@ -311,9 +327,14 @@ export function AttendanceRecordsPage() {
         </Card>
         <Card>
           <CardContent>
-            <p className="text-xs font-medium text-slate-500">Total Hours (Calculated in TS)</p>
+            <p className="text-xs font-medium text-slate-500">Total Worked Hours</p>
             <p className="tabular-nums mt-1 text-2xl font-semibold text-slate-900">
               {summary.totalWorkedHours.toFixed(2)} hrs
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              {isLunchActive
+                ? `Lunch deducted (${state.transformationConfig.lunchStart}–${state.transformationConfig.lunchEnd})`
+                : 'No lunch break deducted'}
             </p>
           </CardContent>
         </Card>
@@ -324,10 +345,10 @@ export function AttendanceRecordsPage() {
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle>CSC Form 48 AM/PM Interpretation Rules</CardTitle>
+              <CardTitle>DTR Display Format</CardTitle>
               <CardDescription>
-                The imported sheet has a single Time In &amp; Time Out per day. Choose an official
-                interpretation rule below—missing AM/PM punches are never fabricated automatically.
+                The imported sheet has a single Time In &amp; Time Out per day. Choose how it maps to
+                the DTR. Lunch boundaries are settings, not independently recorded punches.
               </CardDescription>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -341,7 +362,7 @@ export function AttendanceRecordsPage() {
         <CardContent className="grid gap-4 sm:grid-cols-3">
           <div className="sm:col-span-2">
             <label htmlFor="csc-transform-mode" className="block text-xs font-medium text-slate-700">
-              Transformation Mode
+              Display Format
             </label>
             <select
               id="csc-transform-mode"
@@ -357,54 +378,95 @@ export function AttendanceRecordsPage() {
               }
               className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             >
-              <option value="preserve_only">
-                Preserve Source Only — Do not split single Time In / Time Out into AM/PM
-              </option>
-              <option value="split_with_lunch">
-                Split Full-Day Shift Across Configured Lunch Break (flag half-days)
-              </option>
-              <option value="morning_only">
-                Morning Shift Only (AM Arrival &amp; AM Departure)
-              </option>
-              <option value="afternoon_only">
-                Afternoon Shift Only (PM Arrival &amp; PM Departure)
-              </option>
+              {Object.entries(DTR_FORMAT_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
+            <label className="mt-3 flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hasLunchBreak}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    dispatch({
+                      type: 'SET_TRANSFORMATION_CONFIG',
+                      payload: {
+                        ...state.transformationConfig,
+                        lunchStart: lastLunchRef.current.lunchStart,
+                        lunchEnd: lastLunchRef.current.lunchEnd,
+                      },
+                    })
+                  } else {
+                    if (
+                      state.transformationConfig.lunchStart ||
+                      state.transformationConfig.lunchEnd
+                    ) {
+                      lastLunchRef.current = {
+                        lunchStart:
+                          state.transformationConfig.lunchStart ||
+                          DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
+                        lunchEnd:
+                          state.transformationConfig.lunchEnd ||
+                          DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
+                      }
+                    }
+                    dispatch({
+                      type: 'SET_TRANSFORMATION_CONFIG',
+                      payload: {
+                        ...state.transformationConfig,
+                        lunchStart: '',
+                        lunchEnd: '',
+                      },
+                    })
+                  }
+                }}
+                className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+              />
+              <span>
+                Include lunch break (optional) — uncheck to count full shift hours without lunch deduction
+              </span>
+            </label>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label htmlFor="lunch-start" className="block text-xs font-medium text-slate-700">
-                Lunch Out
+                Lunch Out (optional)
               </label>
               <input
                 id="lunch-start"
                 type="time"
+                disabled={!hasLunchBreak}
                 value={state.transformationConfig.lunchStart}
-                onChange={(e) =>
+                onChange={(e) => {
+                  if (e.target.value) lastLunchRef.current.lunchStart = e.target.value
                   dispatch({
                     type: 'SET_TRANSFORMATION_CONFIG',
                     payload: { ...state.transformationConfig, lunchStart: e.target.value },
                   })
-                }
-                className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                }}
+                className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
               />
             </div>
             <div>
               <label htmlFor="lunch-end" className="block text-xs font-medium text-slate-700">
-                Lunch In
+                Lunch In (optional)
               </label>
               <input
                 id="lunch-end"
                 type="time"
+                disabled={!hasLunchBreak}
                 value={state.transformationConfig.lunchEnd}
-                onChange={(e) =>
+                onChange={(e) => {
+                  if (e.target.value) lastLunchRef.current.lunchEnd = e.target.value
                   dispatch({
                     type: 'SET_TRANSFORMATION_CONFIG',
                     payload: { ...state.transformationConfig, lunchEnd: e.target.value },
                   })
-                }
-                className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                }}
+                className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
               />
             </div>
           </div>
@@ -450,7 +512,7 @@ export function AttendanceRecordsPage() {
                       Active In / Out
                     </th>
                     <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
-                      Hours (TS)
+                      Worked Hours
                     </th>
                     <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
                       CSC Form 48 Interpretation
@@ -466,6 +528,7 @@ export function AttendanceRecordsPage() {
                 <tbody className="divide-y divide-slate-200 bg-white">
                   {filteredRecords.map((rec) => {
                     const cscPreview = evaluateCscTransformation(rec, state.transformationConfig)
+                    const effectiveHours = getEffectiveWorkedHours(rec, state.transformationConfig)
                     const isEditing = editingRecordId === rec.id
                     const activeIn = rec.correctedTimeIn ?? rec.normalizedTimeInDisplay ?? rec.normalizedTimeIn
                     const activeOut = rec.correctedTimeOut ?? rec.normalizedTimeOutDisplay ?? rec.normalizedTimeOut
@@ -568,19 +631,39 @@ export function AttendanceRecordsPage() {
                           )}
                         </td>
                         <td className="tabular-nums px-3 py-2.5 whitespace-nowrap">
-                          {rec.calculatedHours !== null ? rec.calculatedHours.toFixed(2) : '—'}
+                          {effectiveHours !== null ? (
+                            <span>
+                              {effectiveHours.toFixed(2)}
+                              {rec.calculatedHours !== null &&
+                              Math.abs(rec.calculatedHours - effectiveHours) > 0.001 ? (
+                                <span className="ml-1 text-[10px] text-slate-400">
+                                  ({rec.calculatedHours.toFixed(2)} raw)
+                                </span>
+                              ) : null}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         <td className="min-w-52 px-3 py-2.5">
                           {cscPreview.isEmpty ? (
                             <span className="text-slate-400">No attendance log</span>
                           ) : cscPreview.isReliable ? (
-                            <span className="tabular-nums text-slate-800">
-                              {[
-                                cscPreview.amArrival ? `AM ${cscPreview.amArrival}–${cscPreview.amDeparture ?? '?'}` : null,
-                                cscPreview.pmArrival ? `PM ${cscPreview.pmArrival}–${cscPreview.pmDeparture ?? '?'}` : null,
-                              ]
-                                .filter(Boolean)
-                                .join(' | ')}
+                            <span className="tabular-nums text-slate-800" title={cscPreview.message}>
+                              {state.transformationConfig.mode === 'simple'
+                                ? cscPreview.timeIn
+                                  ? `In ${cscPreview.timeIn}–${cscPreview.timeOut ?? '?'}`
+                                  : ''
+                                : [
+                                    cscPreview.amArrival
+                                      ? `AM ${cscPreview.amArrival}–${cscPreview.amDeparture ?? '?'}`
+                                      : null,
+                                    cscPreview.pmArrival
+                                      ? `PM ${cscPreview.pmArrival}–${cscPreview.pmDeparture ?? '?'}`
+                                      : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' | ')}
                             </span>
                           ) : (
                             <span className="text-amber-800">{cscPreview.message}</span>

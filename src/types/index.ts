@@ -9,6 +9,7 @@ export type {
   AttendanceTransformationMode,
   ColumnMapping,
   CscSlotOverrides,
+  DtrDisplayFormat,
   DtrPeriodSelection,
   Employee,
   ImportIssue,

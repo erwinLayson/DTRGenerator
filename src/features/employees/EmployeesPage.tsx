@@ -261,7 +261,7 @@ export function EmployeesPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] text-slate-500">TS Hours</dt>
+                    <dt className="text-[11px] text-slate-500">Worked Hours</dt>
                     <dd className="tabular-nums mt-0.5 text-sm font-semibold text-slate-900">
                       {emp.totalWorkedHours.toFixed(2)}
                     </dd>

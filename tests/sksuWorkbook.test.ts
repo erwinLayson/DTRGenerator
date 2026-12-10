@@ -367,7 +367,7 @@ test('SKSU Internship.xlsx extracts all 4 employees, multi-month attendance, inc
   assert.equal(reset.status, 'incomplete')
   assert.equal(reset.calculatedHours, null)
 
-  // Verify CSC transformation rules never fabricate AM/PM slots
+  // Verify the selected DTR format controls how AM/PM slots are populated
   const gelbolingo = employees[1]
   const gelbolingoDec9 = filterAttendanceByEmployeeAndMonth(
     bundle.initialSourceRecords,
@@ -376,15 +376,21 @@ test('SKSU Internship.xlsx extracts all 4 employees, multi-month attendance, inc
     12,
   ).find((r) => r.date === '2026-12-09')!
 
-  const preserveRes = evaluateCscTransformation(gelbolingoDec9, {
-    mode: 'preserve_only',
+  const simpleRes = evaluateCscTransformation(gelbolingoDec9, {
+    mode: 'simple',
     lunchStart: '12:00',
     lunchEnd: '13:00',
   })
-  assert.equal(preserveRes.isReliable, false)
+  assert.equal(simpleRes.isReliable, true)
+  assert.equal(simpleRes.timeIn, '13:00')
+  assert.equal(simpleRes.timeOut, '17:00')
+  assert.equal(simpleRes.amArrival, '13:00')
+  assert.equal(simpleRes.amDeparture, undefined)
+  assert.equal(simpleRes.pmArrival, undefined)
+  assert.equal(simpleRes.pmDeparture, '17:00')
 
   const splitRes = evaluateCscTransformation(gelbolingoDec9, {
-    mode: 'split_with_lunch',
+    mode: 'full_day',
     lunchStart: '12:00',
     lunchEnd: '13:00',
   })

@@ -27,7 +27,12 @@ import {
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
 import type { AttendanceTransformationMode } from '../../types/index.ts'
-import { extractAvailableMonths, formatMonthLabel } from '../attendance/attendanceProcessing.ts'
+import {
+  extractAvailableMonths,
+  formatMonthLabel,
+  hasConfiguredLunch,
+} from '../attendance/attendanceProcessing.ts'
+import { DEFAULT_TRANSFORMATION_CONFIG } from '../../utils/scheduleValidation.ts'
 import {
   buildBatchDtrPdfFileName,
   createTrackedPdfObjectUrl,
@@ -35,15 +40,27 @@ import {
   triggerBlobDownload,
 } from '../export/index.ts'
 import { CscForm48Sheet } from './CscForm48Sheet.tsx'
-import { buildCscForm48Document, buildDtrPdfFileName } from './cscForm48.ts'
+import {
+  DTR_FORMAT_LABELS,
+  buildCscForm48Document,
+  buildDtrAllMonthsPdfFileName,
+  buildDtrPdfFileName,
+} from './cscForm48.ts'
 
 export function DtrPreviewPage() {
   const { state, dispatch } = useAppState()
   const { showToast } = useToast()
   const printRef = useRef<HTMLDivElement>(null)
+  const pdfPreviewDialogRef = useRef<HTMLDialogElement>(null)
 
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
+  const lastLunchRef = useRef({
+    lunchStart:
+      state.transformationConfig.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
+    lunchEnd: state.transformationConfig.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
+  })
+  const hasLunchBreak = hasConfiguredLunch(state.transformationConfig)
 
   const selectedEmployee = useMemo(
     () =>
@@ -119,6 +136,55 @@ export function DtrPreviewPage() {
     state.scheduleConfig,
   ])
 
+  const employeeMonths = useMemo(() => {
+    if (!selectedEmployee) return []
+    const employeeRecords = state.sourceAttendanceRecords.filter(
+      (rec) => rec.employeeId === selectedEmployee.id,
+    )
+    const months = extractAvailableMonths(employeeRecords)
+    if (months.length > 0) return months
+    const key = `${state.dtrPeriod.year}-${String(state.dtrPeriod.month).padStart(2, '0')}`
+    return [
+      {
+        year: state.dtrPeriod.year,
+        month: state.dtrPeriod.month,
+        key,
+        label: formatMonthLabel(state.dtrPeriod.year, state.dtrPeriod.month),
+      },
+    ]
+  }, [selectedEmployee, state.sourceAttendanceRecords, state.dtrPeriod])
+
+  const allMonthsDtrDocuments = useMemo(() => {
+    if (!selectedEmployee) return []
+    return employeeMonths.map(({ year, month }) =>
+      buildCscForm48Document({
+        employee: selectedEmployee,
+        year,
+        month,
+        sourceRecords: state.sourceAttendanceRecords,
+        transformationConfig: state.transformationConfig,
+        scheduleConfig: state.scheduleConfig,
+      }),
+    )
+  }, [
+    employeeMonths,
+    selectedEmployee,
+    state.sourceAttendanceRecords,
+    state.transformationConfig,
+    state.scheduleConfig,
+  ])
+
+  useEffect(() => {
+    const dialog = pdfPreviewDialogRef.current
+    if (!dialog) return
+
+    if (pdfPreviewUrl && !dialog.open) {
+      dialog.showModal()
+    } else if (!pdfPreviewUrl && dialog.open) {
+      dialog.close()
+    }
+  }, [pdfPreviewUrl])
+
   const handlePrint = useReactToPrint({
     contentRef: printRef,
     documentTitle: selectedEmployee
@@ -138,22 +204,18 @@ export function DtrPreviewPage() {
   }
 
   const handleDownloadIndividualPdf = async () => {
-    if (!dtrDocument) return
+    if (!selectedEmployee || allMonthsDtrDocuments.length === 0) return
     setIsGeneratingPdf(true)
     try {
-      const blob = await generateCscForm48PdfBlob([dtrDocument])
+      const blob = await generateCscForm48PdfBlob(allMonthsDtrDocuments)
       const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
         dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
       )
-      const fileName = buildDtrPdfFileName(
-        dtrDocument.employee.name,
-        dtrDocument.year,
-        dtrDocument.month,
-      )
+      const fileName = buildDtrAllMonthsPdfFileName(selectedEmployee.name)
       triggerBlobDownload(url, fileName)
       showToast({
         title: 'PDF downloaded',
-        description: `Saved ${fileName}`,
+        description: `Saved ${fileName} (${allMonthsDtrDocuments.length} month(s))`,
         variant: 'success',
       })
     } catch (error) {
@@ -169,13 +231,13 @@ export function DtrPreviewPage() {
   }
 
   const handlePreviewPdf = async () => {
-    if (!dtrDocument) return
+    if (!selectedEmployee || allMonthsDtrDocuments.length === 0) return
     setIsGeneratingPdf(true)
     try {
       if (pdfPreviewUrl) {
         dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrl })
       }
-      const blob = await generateCscForm48PdfBlob([dtrDocument])
+      const blob = await generateCscForm48PdfBlob(allMonthsDtrDocuments)
       const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
         dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
       )
@@ -274,7 +336,7 @@ export function DtrPreviewPage() {
                 disabled={isGeneratingPdf}
               >
                 <Eye className="h-4 w-4" aria-hidden={true} />
-                Preview PDF
+                Preview All Records
               </Button>
               <Button
                 variant="outline"
@@ -290,7 +352,7 @@ export function DtrPreviewPage() {
                 disabled={isGeneratingPdf}
               >
                 <Download className="h-4 w-4" aria-hidden={true} />
-                {isGeneratingPdf ? 'Generating...' : 'Download PDF'}
+                {isGeneratingPdf ? 'Generating...' : 'Download All Records'}
               </Button>
               {state.employees.length > 1 && (
                 <Button
@@ -311,8 +373,8 @@ export function DtrPreviewPage() {
           <CardHeader>
             <CardTitle className="text-base">Document Controls</CardTitle>
             <CardDescription>
-              Choose the employee and month to generate CSC Form No. 48 rows (1–31) and
-              compute daily undertime.
+              Choose the employee and month for the printable sheet. PDF preview and download
+              include all months for the selected employee.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -379,7 +441,7 @@ export function DtrPreviewPage() {
             </label>
 
             <label className="block text-sm">
-              <span className="mb-1 block font-medium text-slate-700">AM/PM Rule</span>
+              <span className="mb-1 block font-medium text-slate-700">DTR Format</span>
               <select
                 value={state.transformationConfig.mode}
                 onChange={(e) => {
@@ -394,32 +456,83 @@ export function DtrPreviewPage() {
                 }}
                 className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
               >
-                <option value="split_with_lunch">Split with Lunch (12:00–13:00)</option>
-                <option value="preserve_only">Preserve Source Only</option>
-                <option value="morning_only">Morning Only (AM)</option>
-                <option value="afternoon_only">Afternoon Only (PM)</option>
+                {Object.entries(DTR_FORMAT_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </label>
 
-            <div className="flex items-end gap-2">
-              <Link to="/attendance" className="inline-flex">
-                <Button variant="outline" size="sm">
-                  <FileSpreadsheet className="h-4 w-4" aria-hidden={true} />
-                  Edit Records
-                </Button>
-              </Link>
-              <Link to="/settings" className="inline-flex">
-                <Button variant="outline" size="sm">
-                  <Settings className="h-4 w-4" aria-hidden={true} />
-                  Schedule
-                </Button>
-              </Link>
+            <div className="flex flex-col justify-between gap-2">
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hasLunchBreak}
+                  onChange={(e) => {
+                    closePdfPreview()
+                    if (e.target.checked) {
+                      dispatch({
+                        type: 'SET_TRANSFORMATION_CONFIG',
+                        payload: {
+                          ...state.transformationConfig,
+                          lunchStart: lastLunchRef.current.lunchStart,
+                          lunchEnd: lastLunchRef.current.lunchEnd,
+                        },
+                      })
+                    } else {
+                      if (
+                        state.transformationConfig.lunchStart ||
+                        state.transformationConfig.lunchEnd
+                      ) {
+                        lastLunchRef.current = {
+                          lunchStart:
+                            state.transformationConfig.lunchStart ||
+                            DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
+                          lunchEnd:
+                            state.transformationConfig.lunchEnd ||
+                            DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
+                        }
+                      }
+                      dispatch({
+                        type: 'SET_TRANSFORMATION_CONFIG',
+                        payload: {
+                          ...state.transformationConfig,
+                          lunchStart: '',
+                          lunchEnd: '',
+                        },
+                      })
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                />
+                <span>
+                  {hasLunchBreak
+                    ? `Lunch break (${state.transformationConfig.lunchStart}–${state.transformationConfig.lunchEnd})`
+                    : 'No lunch break'}
+                </span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <Link to="/attendance" className="inline-flex">
+                  <Button variant="outline" size="sm">
+                    <FileSpreadsheet className="h-4 w-4" aria-hidden={true} />
+                    Edit Records
+                  </Button>
+                </Link>
+                <Link to="/settings" className="inline-flex">
+                  <Button variant="outline" size="sm">
+                    <Settings className="h-4 w-4" aria-hidden={true} />
+                    Schedule
+                  </Button>
+                </Link>
+              </div>
             </div>
           </CardContent>
         </Card>
 
         {/* Summary Metrics */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           <Card>
             <CardContent className="p-4">
               <div className="text-xs font-medium text-slate-500">Logged Days</div>
@@ -441,6 +554,14 @@ export function DtrPreviewPage() {
               <div className="text-xs font-medium text-slate-500">Needs Review</div>
               <div className="mt-1 text-xl font-bold text-amber-700 tabular-nums">
                 {dtrDocument.unresolvedDaysCount}
+              </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="p-4">
+              <div className="text-xs font-medium text-slate-500">Total Worked Hours</div>
+              <div className="mt-1 text-xl font-bold text-slate-900 tabular-nums">
+                {dtrDocument.totalWorkedHours.toFixed(2)} hrs
               </div>
             </CardContent>
           </Card>
@@ -484,30 +605,44 @@ export function DtrPreviewPage() {
           </div>
         )}
 
-        {/* Embedded PDF Preview */}
-        {pdfPreviewUrl && (
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0">
+        <dialog
+          ref={pdfPreviewDialogRef}
+          aria-label="All employee attendance records PDF preview"
+          {...({ closedby: 'any' } as Record<string, string>)}
+          onClose={closePdfPreview}
+          className="no-print m-auto h-[min(90vh,900px)] max-h-[90vh] w-[min(64rem,calc(100vw-2rem))] max-w-none rounded-md border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
+        >
+          <div className="flex h-full flex-col">
+            <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-3">
               <div>
-                <CardTitle className="text-base">PDF Output Preview</CardTitle>
-                <CardDescription>
-                  Generated in-browser with @react-pdf/renderer.
-                </CardDescription>
+                <h2 className="text-base font-semibold text-slate-900">
+                  All Records PDF Preview
+                </h2>
+                <p className="text-xs text-slate-600">
+                  {selectedEmployee?.name} — {allMonthsDtrDocuments.length} month(s)
+                </p>
               </div>
-              <Button variant="ghost" size="sm" onClick={closePdfPreview}>
+              <button
+                type="button"
+                onClick={closePdfPreview}
+                autoFocus
+                aria-label="Close PDF preview"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+              >
                 <X className="h-4 w-4" aria-hidden={true} />
-                Close PDF Preview
-              </Button>
-            </CardHeader>
-            <CardContent>
-              <iframe
-                title="CSC Form No. 48 PDF Preview"
-                src={pdfPreviewUrl}
-                className="h-[680px] w-full rounded border border-slate-200 bg-slate-100"
-              />
-            </CardContent>
-          </Card>
-        )}
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 bg-slate-100 p-3">
+              {pdfPreviewUrl && (
+                <iframe
+                  title="CSC Form No. 48 PDF Preview"
+                  src={pdfPreviewUrl}
+                  className="h-full w-full rounded border border-slate-200 bg-white"
+                />
+              )}
+            </div>
+          </div>
+        </dialog>
       </div>
 
       {/* Printable HTML CSC Form No. 48 Sheet */}

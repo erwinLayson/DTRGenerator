@@ -24,7 +24,10 @@ import type {
   UploadedWorkbook,
 } from '../../types/index.ts'
 import { revokeObjectUrls } from '../../utils/format.ts'
-import { DEFAULT_SCHEDULE_CONFIG } from '../../utils/scheduleValidation.ts'
+import {
+  DEFAULT_SCHEDULE_CONFIG,
+  DEFAULT_TRANSFORMATION_CONFIG,
+} from '../../utils/scheduleValidation.ts'
 
 export type AppAction =
   | { type: 'ADD_WORKBOOK'; payload: UploadedWorkbook }
@@ -123,11 +126,7 @@ export function createInitialAppState(): AppState {
     selectedEmployeeId: null,
     sourceAttendanceRecords: [],
     attendanceRecords: [],
-    transformationConfig: {
-      mode: 'split_with_lunch',
-      lunchStart: '12:00',
-      lunchEnd: '13:00',
-    },
+    transformationConfig: { ...DEFAULT_TRANSFORMATION_CONFIG },
     dtrPeriod: {
       year: now.getFullYear(),
       month: now.getMonth() + 1,
@@ -164,6 +163,7 @@ function rebuildDerivedState(
     mergedSourceRecords,
     rawRows,
     state.employees,
+    state.transformationConfig,
   )
 
   const selectedEmployeeId = nextEmployees.some((e) => e.id === state.selectedEmployeeId)
@@ -423,6 +423,7 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
         nextSourceRecords,
         state.rawRows,
         state.employees,
+        state.transformationConfig,
       )
       return {
         ...state,
@@ -435,15 +436,24 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
       }
     }
 
-    case 'SET_TRANSFORMATION_CONFIG':
+    case 'SET_TRANSFORMATION_CONFIG': {
+      const nextEmployees = buildEmployeesFromWorkbooks(
+        state.workbooks,
+        state.sourceAttendanceRecords,
+        state.rawRows,
+        state.employees,
+        action.payload,
+      )
       return {
         ...state,
         transformationConfig: action.payload,
+        employees: nextEmployees,
         sessionMeta: {
           ...state.sessionMeta,
           lastUpdatedAt: now,
         },
       }
+    }
 
     case 'SET_IMPORT_DATA':
       return {
@@ -558,6 +568,7 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
       return {
         ...fresh,
         scheduleConfig: state.scheduleConfig,
+        transformationConfig: state.transformationConfig,
       }
     }
 

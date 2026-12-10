@@ -102,8 +102,97 @@ export interface AttendanceSummaryStats {
   totalWorkedHours: number
 }
 
+export function parseTimeMinutes(hhmm?: string): number | null {
+  if (!hhmm) return null
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim())
+  if (!match) return null
+  return Number(match[1]) * 60 + Number(match[2])
+}
+
+export function getIntervalOverlapMinutes(
+  startA: number,
+  endA: number,
+  startB: number,
+  endB: number,
+): number {
+  return Math.max(0, Math.min(endA, endB) - Math.max(startA, startB))
+}
+
+export function getConfiguredLunchRangeMinutes(
+  config?: AttendanceTransformationConfig,
+): { start: number; end: number } | null {
+  if (!config) return null
+  const start = parseTimeMinutes(config.lunchStart)
+  const end = parseTimeMinutes(config.lunchEnd)
+  if (start === null || end === null || end <= start) return null
+  return { start, end }
+}
+
+export function hasConfiguredLunch(config?: AttendanceTransformationConfig): boolean {
+  return getConfiguredLunchRangeMinutes(config) !== null
+}
+
+export function getEffectiveWorkedHours(
+  record: AttendanceSourceRecord,
+  config?: AttendanceTransformationConfig,
+): number | null {
+  if (record.status !== 'complete') return null
+  if (!config) return record.calculatedHours
+
+  const overrides = record.cscSlotOverrides
+  if (overrides && (overrides.amDeparture || overrides.pmArrival)) {
+    let totalMinutes = 0
+    let hasInterval = false
+    const amIn = parseTimeMinutes(overrides.amArrival)
+    const amOut = parseTimeMinutes(overrides.amDeparture)
+    if (amIn !== null && amOut !== null && amOut > amIn) {
+      totalMinutes += amOut - amIn
+      hasInterval = true
+    }
+    const pmIn = parseTimeMinutes(overrides.pmArrival)
+    const pmOut = parseTimeMinutes(overrides.pmDeparture)
+    if (pmIn !== null && pmOut !== null && pmOut > pmIn) {
+      totalMinutes += pmOut - pmIn
+      hasInterval = true
+    }
+    if (hasInterval) {
+      return Number((totalMinutes / 60).toFixed(2))
+    }
+  }
+
+  const timeIn = overrides?.amArrival ?? record.correctedTimeIn ?? record.normalizedTimeIn
+  const timeOut = overrides?.pmDeparture ?? record.correctedTimeOut ?? record.normalizedTimeOut
+  const inMin = parseTimeMinutes(timeIn)
+  const outMin = parseTimeMinutes(timeOut)
+
+  if (inMin === null || outMin === null || outMin <= inMin) {
+    return record.calculatedHours
+  }
+
+  const baseHours =
+    !overrides && record.calculatedHours !== null
+      ? record.calculatedHours
+      : (outMin - inMin) / 60
+
+  if (config.mode !== 'morning_only' && config.mode !== 'afternoon_only') {
+    const lunchRange = getConfiguredLunchRangeMinutes(config)
+    if (lunchRange) {
+      const lunchOverlapMin = getIntervalOverlapMinutes(
+        inMin,
+        outMin,
+        lunchRange.start,
+        lunchRange.end,
+      )
+      return Math.max(0, Number((baseHours - lunchOverlapMin / 60).toFixed(2)))
+    }
+  }
+
+  return Number(baseHours.toFixed(2))
+}
+
 export function computeAttendanceSummary(
   records: AttendanceSourceRecord[],
+  transformationConfig?: AttendanceTransformationConfig,
 ): AttendanceSummaryStats {
   let completeDays = 0
   let incompleteDays = 0
@@ -116,8 +205,9 @@ export function computeAttendanceSummary(
     if (rec.flags.length > 0) flaggedDays += 1
     if (rec.status === 'complete') {
       completeDays += 1
-      if (rec.calculatedHours !== null) {
-        totalWorkedHours += rec.calculatedHours
+      const effectiveHours = getEffectiveWorkedHours(rec, transformationConfig)
+      if (effectiveHours !== null) {
+        totalWorkedHours += effectiveHours
       }
     } else if (rec.status === 'incomplete') {
       incompleteDays += 1
@@ -149,6 +239,7 @@ export function buildEmployeesFromWorkbooks(
   sourceRecords: AttendanceSourceRecord[],
   rawRows: RawAttendanceRow[],
   existingEmployees: Employee[] = [],
+  transformationConfig?: AttendanceTransformationConfig,
 ): Employee[] {
   const existingById = new Map(existingEmployees.map((emp) => [emp.id, emp]))
   const groupedSource = groupAttendanceByEmployee(sourceRecords)
@@ -166,7 +257,7 @@ export function buildEmployeesFromWorkbooks(
           : undefined
         const previous = existingById.get(employeeId)
         const empRecords = groupedSource[employeeId] ?? []
-        const stats = computeAttendanceSummary(empRecords)
+        const stats = computeAttendanceSummary(empRecords, transformationConfig)
         const availableMonths = extractAvailableMonths(empRecords)
 
         employeesMap.set(employeeId, {
@@ -212,7 +303,7 @@ export function buildEmployeesFromWorkbooks(
 
     if (!existing) {
       if (empRecords.length > 0) {
-        const stats = computeAttendanceSummary(empRecords)
+        const stats = computeAttendanceSummary(empRecords, transformationConfig)
         const availableMonths = extractAvailableMonths(empRecords)
         employeesMap.set(key, {
           id: key,
@@ -450,11 +541,16 @@ export function applyManualRecordCorrection(
   }
 }
 
+export type CscInferredSlot = 'lunchStart' | 'lunchEnd'
+
 export interface CscTransformationResult {
   amArrival?: string
   amDeparture?: string
   pmArrival?: string
   pmDeparture?: string
+  timeIn?: string
+  timeOut?: string
+  inferredSlots?: CscInferredSlot[]
   isReliable: boolean
   isEmpty: boolean
   needsReview: boolean
@@ -462,8 +558,9 @@ export interface CscTransformationResult {
 }
 
 /**
- * Evaluates how a single Time In / Time Out source record maps to CSC Form 48 AM/PM slots.
- * Never fabricates missing AM/PM entries automatically.
+ * Maps a single Time In / Time Out source record into the selected DTR display format.
+ * Source records are never modified; any lunch boundaries used for a split are reported
+ * as configured/inferred values rather than independent punches.
  */
 export function evaluateCscTransformation(
   record: AttendanceSourceRecord,
@@ -477,10 +574,12 @@ export function evaluateCscTransformation(
         amDeparture,
         pmArrival,
         pmDeparture,
+        timeIn: amArrival ?? pmArrival,
+        timeOut: pmDeparture ?? amDeparture,
         isReliable: true,
         isEmpty: false,
         needsReview: false,
-        message: 'Using manually specified CSC Form 48 AM/PM entries.',
+        message: 'Using manually specified CSC Form 48 entries; source values are preserved.',
       }
     }
   }
@@ -516,38 +615,105 @@ export function evaluateCscTransformation(
     }
   }
 
-  const inMin = toTotalMinutes(timeIn)
-  const outMin = toTotalMinutes(timeOut)
-  const lunchStartMin = toTotalMinutes(config.lunchStart)
-  const lunchEndMin = toTotalMinutes(config.lunchEnd)
+  const inMin = parseTimeMinutes(timeIn)
+  const outMin = parseTimeMinutes(timeOut)
+  if (inMin === null || outMin === null) {
+    return {
+      isReliable: false,
+      isEmpty: false,
+      needsReview: true,
+      message: 'Time In or Time Out is not a valid time.',
+    }
+  }
+
+  if (config.mode === 'simple') {
+    return {
+      amArrival: timeIn,
+      pmDeparture: timeOut,
+      timeIn,
+      timeOut,
+      isReliable: true,
+      isEmpty: false,
+      needsReview: false,
+      message: 'Time In shown as AM Arrival and Time Out as PM Departure; no AM Departure or PM Arrival was recorded.',
+    }
+  }
+
+  const lunchStartMin = config.lunchStart ? parseTimeMinutes(config.lunchStart) : null
+  const lunchEndMin = config.lunchEnd ? parseTimeMinutes(config.lunchEnd) : null
+  if (
+    (config.lunchStart && lunchStartMin === null) ||
+    (config.lunchEnd && lunchEndMin === null) ||
+    (lunchStartMin !== null && lunchEndMin !== null && lunchEndMin <= lunchStartMin)
+  ) {
+    return {
+      isReliable: false,
+      isEmpty: false,
+      needsReview: true,
+      message: 'Lunch Out / Lunch In must be valid times with Lunch In later than Lunch Out.',
+    }
+  }
+
+  if (lunchStartMin === null || lunchEndMin === null) {
+    if (config.mode === 'morning_only') {
+      return {
+        amArrival: timeIn,
+        amDeparture: timeOut,
+        timeIn,
+        timeOut,
+        isReliable: true,
+        isEmpty: false,
+        needsReview: false,
+        message: 'No lunch configured; Time In / Time Out shown as AM Arrival / AM Departure.',
+      }
+    }
+    if (config.mode === 'afternoon_only') {
+      return {
+        pmArrival: timeIn,
+        pmDeparture: timeOut,
+        timeIn,
+        timeOut,
+        isReliable: true,
+        isEmpty: false,
+        needsReview: false,
+        message: 'No lunch configured; Time In / Time Out shown as PM Arrival / PM Departure.',
+      }
+    }
+    return {
+      amArrival: timeIn,
+      pmDeparture: timeOut,
+      timeIn,
+      timeOut,
+      isReliable: true,
+      isEmpty: false,
+      needsReview: false,
+      message: 'No lunch configured; Time In shown as AM Arrival and Time Out as PM Departure.',
+    }
+  }
 
   switch (config.mode) {
-    case 'preserve_only':
-      return {
-        isReliable: false,
-        isEmpty: false,
-        needsReview: true,
-        message:
-          'Single Time In / Time Out preserved. Select an official AM/PM interpretation rule or specify CSC slots explicitly.',
-      }
-
-    case 'split_with_lunch':
+    case 'full_day':
       if (inMin <= lunchStartMin && outMin >= lunchEndMin) {
         return {
           amArrival: timeIn,
           amDeparture: config.lunchStart,
           pmArrival: config.lunchEnd,
           pmDeparture: timeOut,
+          timeIn,
+          timeOut,
+          inferredSlots: ['lunchStart', 'lunchEnd'],
           isReliable: true,
           isEmpty: false,
           needsReview: false,
-          message: `Split using configured lunch break (${config.lunchStart}–${config.lunchEnd}).`,
+          message: `Split at configured lunch ${config.lunchStart}–${config.lunchEnd}. Lunch boundaries are inferred from settings, not recorded punches.`,
         }
       }
       if (outMin <= lunchEndMin) {
         return {
           amArrival: timeIn,
           amDeparture: timeOut,
+          timeIn,
+          timeOut,
           isReliable: true,
           isEmpty: false,
           needsReview: false,
@@ -558,6 +724,8 @@ export function evaluateCscTransformation(
         return {
           pmArrival: timeIn,
           pmDeparture: timeOut,
+          timeIn,
+          timeOut,
           isReliable: true,
           isEmpty: false,
           needsReview: false,
@@ -576,6 +744,8 @@ export function evaluateCscTransformation(
         return {
           amArrival: timeIn,
           amDeparture: timeOut,
+          timeIn,
+          timeOut,
           isReliable: true,
           isEmpty: false,
           needsReview: false,
@@ -594,6 +764,8 @@ export function evaluateCscTransformation(
         return {
           pmArrival: timeIn,
           pmDeparture: timeOut,
+          timeIn,
+          timeOut,
           isReliable: true,
           isEmpty: false,
           needsReview: false,

@@ -1,6 +1,12 @@
 import { forwardRef } from 'react'
 import type { CscForm48Document } from './cscForm48.ts'
-import { formatCscCellTime } from './cscForm48.ts'
+import {
+  DTR_FORMAT_LABELS,
+  formatDtrWorkedHours,
+  getDtrColumnGroups,
+  getDtrExpectedHoursText,
+  getPopulatedDtrRows,
+} from './cscForm48.ts'
 
 interface CscForm48SheetProps {
   document: CscForm48Document
@@ -9,7 +15,15 @@ interface CscForm48SheetProps {
 
 export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
   function CscForm48Sheet({ document: doc, highlightUnresolved = true }, ref) {
-    const regularScheduleText = `${formatCscCellTime(doc.schedule.amArrival)}–${formatCscCellTime(doc.schedule.amDeparture)} / ${formatCscCellTime(doc.schedule.pmArrival)}–${formatCscCellTime(doc.schedule.pmDeparture)}`
+    const columnGroups = getDtrColumnGroups(doc.format)
+    const timeColumns = columnGroups.flatMap((group) => group.columns)
+    const regularScheduleText = getDtrExpectedHoursText(
+      doc.format,
+      doc.schedule,
+      doc.transformationConfig,
+    )
+    const populatedRows = getPopulatedDtrRows(doc.rows)
+    const inferredCount = populatedRows.filter((row) => row.inferredSlots?.length).length
 
     return (
       <div
@@ -44,6 +58,10 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
             </span>
           </div>
 
+          <div className="text-[10px] italic text-slate-600">
+            Format: {DTR_FORMAT_LABELS[doc.format]}
+          </div>
+
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             <div className="flex items-baseline gap-1.5">
               <span className="italic text-slate-700">Official hours for arrival and departure</span>
@@ -62,7 +80,7 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
           </div>
         </div>
 
-        {/* 1-31 Attendance Grid */}
+        {/* Populated Attendance Rows */}
         <table className="mt-3 w-full border-collapse border border-slate-900 text-center text-[11px] tabular-nums">
           <thead>
             <tr className="bg-slate-50 print:bg-transparent">
@@ -72,57 +90,54 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
               >
                 Day
               </th>
-              <th
-                colSpan={2}
-                className="border border-slate-900 px-1 py-0.5 font-semibold"
-              >
-                A.M.
-              </th>
-              <th
-                colSpan={2}
-                className="border border-slate-900 px-1 py-0.5 font-semibold"
-              >
-                P.M.
-              </th>
+              {columnGroups.map((group) => (
+                <th
+                  key={group.label}
+                  colSpan={group.columns.length}
+                  className="border border-slate-900 px-1 py-0.5 font-semibold"
+                >
+                  {group.label}
+                </th>
+              ))}
               <th
                 colSpan={2}
                 className="border border-slate-900 px-1 py-0.5 font-semibold"
               >
                 UNDERTIME
               </th>
+              <th
+                rowSpan={2}
+                className="w-16 border border-slate-900 px-1 py-1 font-semibold"
+              >
+                Total Hours
+              </th>
             </tr>
             <tr className="bg-slate-50 text-[10px] print:bg-transparent">
-              <th className="w-[14%] border border-slate-900 px-1 py-0.5 font-medium">
-                Arrival
-              </th>
-              <th className="w-[14%] border border-slate-900 px-1 py-0.5 font-medium">
-                Departure
-              </th>
-              <th className="w-[14%] border border-slate-900 px-1 py-0.5 font-medium">
-                Arrival
-              </th>
-              <th className="w-[14%] border border-slate-900 px-1 py-0.5 font-medium">
-                Departure
-              </th>
-              <th className="w-[12%] border border-slate-900 px-1 py-0.5 font-medium">
+              {timeColumns.map((column) => (
+                <th
+                  key={column.key}
+                  className="border border-slate-900 px-1 py-0.5 font-medium"
+                >
+                  {column.label}
+                </th>
+              ))}
+              <th className="w-[10%] border border-slate-900 px-1 py-0.5 font-medium">
                 Hours
               </th>
-              <th className="w-[12%] border border-slate-900 px-1 py-0.5 font-medium">
+              <th className="w-[10%] border border-slate-900 px-1 py-0.5 font-medium">
                 Minutes
               </th>
             </tr>
           </thead>
 
           <tbody>
-            {doc.rows.map((row) => {
+            {populatedRows.map((row) => {
               const rowHighlight =
                 highlightUnresolved && row.needsReview
                   ? 'bg-amber-50/80 print:bg-transparent'
-                  : !row.isValidDayOfMonth
-                    ? 'bg-slate-100/70 text-slate-400 print:bg-transparent'
-                    : row.isWeekend
-                      ? 'bg-slate-50/60 print:bg-transparent'
-                      : ''
+                  : row.isWeekend
+                    ? 'bg-slate-50/60 print:bg-transparent'
+                    : ''
 
               return (
                 <tr
@@ -133,18 +148,22 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
                   <td className="border border-slate-900 px-1 py-[3px] font-medium">
                     {row.day}
                   </td>
-                  <td className="border border-slate-900 px-1 py-[3px]">
-                    {row.amArrival}
-                  </td>
-                  <td className="border border-slate-900 px-1 py-[3px]">
-                    {row.amDeparture}
-                  </td>
-                  <td className="border border-slate-900 px-1 py-[3px]">
-                    {row.pmArrival}
-                  </td>
-                  <td className="border border-slate-900 px-1 py-[3px]">
-                    {row.pmDeparture}
-                  </td>
+                  {timeColumns.map((column) => {
+                    const isInferred =
+                      (column.key === 'amDeparture' &&
+                        row.inferredSlots?.includes('lunchStart')) ||
+                      (column.key === 'pmArrival' &&
+                        row.inferredSlots?.includes('lunchEnd'))
+                    return (
+                      <td
+                        key={column.key}
+                        className="border border-slate-900 px-1 py-[3px]"
+                      >
+                        {row[column.key]}
+                        {isInferred ? '*' : ''}
+                      </td>
+                    )
+                  })}
                   <td className="border border-slate-900 px-1 py-[3px]">
                     {row.undertimeHours !== null && row.totalUndertimeMinutes > 0
                       ? row.undertimeHours
@@ -155,6 +174,9 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
                       ? row.undertimeMinutes
                       : ''}
                   </td>
+                  <td className="border border-slate-900 px-1 py-[3px]">
+                    {formatDtrWorkedHours(row.workedHours)}
+                  </td>
                 </tr>
               )
             })}
@@ -162,7 +184,7 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
             {/* Monthly Total Row */}
             <tr className="font-bold">
               <td
-                colSpan={5}
+                colSpan={timeColumns.length + 1}
                 className="border border-slate-900 px-2 py-1 text-right uppercase tracking-wide"
               >
                 Total
@@ -175,9 +197,19 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
               <td className="border border-slate-900 px-1 py-1">
                 {doc.totalUndertimeMinutes}
               </td>
+              <td className="border border-slate-900 px-1 py-1">
+                {formatDtrWorkedHours(doc.totalWorkedHours)}
+              </td>
             </tr>
           </tbody>
         </table>
+
+        {inferredCount > 0 && (
+          <p className="mt-1 text-[9px] leading-snug text-slate-600">
+            * Lunch Out / Lunch In marked with an asterisk are configured boundaries used to split
+            a single Time In / Time Out; they are not independently recorded punches.
+          </p>
+        )}
 
         {/* Certification */}
         <p className="mt-3 text-[10.5px] leading-snug text-slate-800">

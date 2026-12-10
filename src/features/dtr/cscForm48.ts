@@ -1,19 +1,96 @@
 import type {
   AttendanceSourceRecord,
   AttendanceTransformationConfig,
+  DtrDisplayFormat,
   Employee,
   ScheduleConfig,
 } from '../../types/index.ts'
+import type { CscInferredSlot } from '../attendance/attendanceProcessing.ts'
 import {
   evaluateCscTransformation,
   filterAttendanceByEmployeeAndMonth,
   formatMonthLabel,
+  getConfiguredLunchRangeMinutes,
+  getEffectiveWorkedHours,
+  getIntervalOverlapMinutes,
+  hasConfiguredLunch,
 } from '../attendance/attendanceProcessing.ts'
 
 export interface UndertimeResult {
   totalMinutes: number
   hours: number
   minutes: number
+}
+
+export type DtrTimeColumnKey =
+  | 'amArrival'
+  | 'amDeparture'
+  | 'pmArrival'
+  | 'pmDeparture'
+  | 'timeIn'
+  | 'timeOut'
+
+export interface DtrTimeColumn {
+  key: DtrTimeColumnKey
+  label: string
+}
+
+export interface DtrColumnGroup {
+  label: string
+  columns: DtrTimeColumn[]
+}
+
+export function getDtrColumnGroups(format: DtrDisplayFormat): DtrColumnGroup[] {
+  const arrival = { key: 'amArrival', label: 'Arrival' } as const
+  const amDeparture = { key: 'amDeparture', label: 'Departure' } as const
+  const pmArrival = { key: 'pmArrival', label: 'Arrival' } as const
+  const pmDeparture = { key: 'pmDeparture', label: 'Departure' } as const
+
+  switch (format) {
+    case 'full_day':
+      return [
+        { label: 'A.M.', columns: [arrival, amDeparture] },
+        { label: 'P.M.', columns: [pmArrival, pmDeparture] },
+      ]
+    case 'morning_only':
+      return [{ label: 'A.M.', columns: [arrival, amDeparture] }]
+    case 'afternoon_only':
+      return [{ label: 'P.M.', columns: [pmArrival, pmDeparture] }]
+    case 'simple':
+      return [
+        { label: 'A.M.', columns: [arrival, amDeparture] },
+        { label: 'P.M.', columns: [pmArrival, pmDeparture] },
+      ]
+  }
+}
+
+export const DTR_FORMAT_LABELS: Record<DtrDisplayFormat, string> = {
+  full_day: 'Full Day (AM + PM)',
+  morning_only: 'Morning Only (AM)',
+  afternoon_only: 'Afternoon Only (PM)',
+  simple: 'Simple (Time In / Time Out)',
+}
+
+export function getDtrExpectedHoursText(
+  format: DtrDisplayFormat,
+  schedule: ScheduleConfig,
+  transformationConfig?: AttendanceTransformationConfig,
+): string {
+  const timeIn = formatCscCellTime(schedule.amArrival)
+  const timeOut = formatCscCellTime(schedule.pmDeparture)
+  if (format === 'morning_only') {
+    return `${timeIn}-${formatCscCellTime(schedule.amDeparture)}`
+  }
+  if (format === 'afternoon_only') {
+    return `${formatCscCellTime(schedule.pmArrival)}-${timeOut}`
+  }
+  if (
+    format === 'simple' ||
+    (format === 'full_day' && transformationConfig && !hasConfiguredLunch(transformationConfig))
+  ) {
+    return `${timeIn}-${timeOut}`
+  }
+  return `${timeIn}-${formatCscCellTime(schedule.amDeparture)} / ${formatCscCellTime(schedule.pmArrival)}-${timeOut}`
 }
 
 export interface CscForm48DayRow {
@@ -26,6 +103,10 @@ export interface CscForm48DayRow {
   amDeparture: string
   pmArrival: string
   pmDeparture: string
+  timeIn: string
+  timeOut: string
+  inferredSlots?: CscInferredSlot[]
+  workedHours?: number | null
   undertimeHours: number | null
   undertimeMinutes: number | null
   totalUndertimeMinutes: number
@@ -41,6 +122,7 @@ export interface CscForm48Document {
   month: number
   monthLabel: string
   daysInMonth: number
+  format: DtrDisplayFormat
   rows: CscForm48DayRow[]
   totalUndertimeHours: number
   totalUndertimeMinutes: number
@@ -51,7 +133,17 @@ export interface CscForm48Document {
   inChargeName: string
   inChargeTitle: string
   schedule: ScheduleConfig
+  transformationConfig?: AttendanceTransformationConfig
   warnings: string[]
+}
+
+export function formatDtrWorkedHours(hours?: number | null): string {
+  if (hours === null || hours === undefined || !Number.isFinite(hours)) return ''
+  return hours.toFixed(2)
+}
+
+export function getPopulatedDtrRows(rows: CscForm48DayRow[]): CscForm48DayRow[] {
+  return rows.filter((row) => row.status !== 'empty' && row.status !== 'out_of_month')
 }
 
 const WEEKDAY_NAMES = [
@@ -132,6 +224,9 @@ export function calculateDailyUndertime(
     pmDeparture?: string
   },
   schedule: ScheduleConfig,
+  options?: {
+    lunchCreditMinutes?: number
+  },
 ): UndertimeResult {
   const schedAmIn = toTotalMinutes(schedule.amArrival)
   const schedAmOut = toTotalMinutes(schedule.amDeparture)
@@ -174,9 +269,12 @@ export function calculateDailyUndertime(
     }
   }
 
+  const lunchCredit = Math.max(0, options?.lunchCreditMinutes ?? 0)
+  const adjustedUndertime = Math.max(0, rawUndertime - lunchCredit)
+
   const totalMinutes = schedule.roundUndertimeToNearestMinute
-    ? Math.round(rawUndertime)
-    : Math.floor(rawUndertime)
+    ? Math.round(adjustedUndertime)
+    : Math.floor(adjustedUndertime)
 
   return {
     totalMinutes,
@@ -224,7 +322,8 @@ export function buildCscForm48Document(params: {
   let loggedDaysCount = 0
   let completeDaysCount = 0
   let unresolvedDaysCount = 0
-  let preserveOnlyUnresolvedCount = 0
+  let inferredLunchCount = 0
+  let ambiguousReviewCount = 0
   let incompleteOrInvalidCount = 0
 
   for (let day = 1; day <= 31; day++) {
@@ -237,6 +336,9 @@ export function buildCscForm48Document(params: {
         amDeparture: '',
         pmArrival: '',
         pmDeparture: '',
+        timeIn: '',
+        timeOut: '',
+        workedHours: null,
         undertimeHours: null,
         undertimeMinutes: null,
         totalUndertimeMinutes: 0,
@@ -262,6 +364,9 @@ export function buildCscForm48Document(params: {
         amDeparture: '',
         pmArrival: '',
         pmDeparture: '',
+        timeIn: '',
+        timeOut: '',
+        workedHours: null,
         undertimeHours: null,
         undertimeMinutes: null,
         totalUndertimeMinutes: 0,
@@ -273,8 +378,9 @@ export function buildCscForm48Document(params: {
     }
 
     loggedDaysCount += 1
-    if (record.calculatedHours !== null) {
-      totalWorkedHours += record.calculatedHours
+    const effectiveHours = getEffectiveWorkedHours(record, transformationConfig)
+    if (effectiveHours !== null) {
+      totalWorkedHours += effectiveHours
     }
 
     const csc = evaluateCscTransformation(record, transformationConfig)
@@ -283,8 +389,8 @@ export function buildCscForm48Document(params: {
       unresolvedDaysCount += 1
       if (record.status === 'incomplete' || record.status === 'invalid') {
         incompleteOrInvalidCount += 1
-      } else if (transformationConfig.mode === 'preserve_only') {
-        preserveOnlyUnresolvedCount += 1
+      } else {
+        ambiguousReviewCount += 1
       }
 
       rows.push({
@@ -297,6 +403,10 @@ export function buildCscForm48Document(params: {
         amDeparture: formatCscCellTime(csc.amDeparture),
         pmArrival: formatCscCellTime(csc.pmArrival),
         pmDeparture: formatCscCellTime(csc.pmDeparture),
+        timeIn: formatCscCellTime(csc.timeIn),
+        timeOut: formatCscCellTime(csc.timeOut),
+        inferredSlots: csc.inferredSlots,
+        workedHours: effectiveHours,
         undertimeHours: null,
         undertimeMinutes: null,
         totalUndertimeMinutes: 0,
@@ -309,15 +419,73 @@ export function buildCscForm48Document(params: {
     }
 
     completeDaysCount += 1
-    const undertime = calculateDailyUndertime(
-      {
-        amArrival: csc.amArrival,
-        amDeparture: csc.amDeparture,
-        pmArrival: csc.pmArrival,
-        pmDeparture: csc.pmDeparture,
-      },
-      schedule,
+    if (csc.inferredSlots?.includes('lunchStart')) {
+      inferredLunchCount += 1
+    }
+
+    const undertimeSlots = {
+      amArrival: transformationConfig.mode === 'afternoon_only' ? undefined : csc.amArrival,
+      amDeparture:
+        transformationConfig.mode === 'afternoon_only' || transformationConfig.mode === 'simple'
+          ? undefined
+          : csc.amDeparture,
+      pmArrival: transformationConfig.mode === 'morning_only' ? undefined : csc.pmArrival,
+      pmDeparture:
+        transformationConfig.mode === 'morning_only' || transformationConfig.mode === 'simple'
+          ? undefined
+          : csc.pmDeparture,
+      ...(transformationConfig.mode === 'simple'
+        ? { amArrival: csc.amArrival, pmDeparture: csc.pmDeparture }
+        : {}),
+    }
+    let lunchCreditMinutes = 0
+    const hasExplicitLunchOverride = Boolean(
+      record.cscSlotOverrides?.amDeparture || record.cscSlotOverrides?.pmArrival,
     )
+    if (
+      (transformationConfig.mode === 'full_day' || transformationConfig.mode === 'simple') &&
+      !hasExplicitLunchOverride
+    ) {
+      const schedAmOut = toTotalMinutes(schedule.amDeparture)
+      const schedPmIn = toTotalMinutes(schedule.pmArrival)
+      const shiftIn = toTotalMinutes(
+        record.cscSlotOverrides?.amArrival ?? record.correctedTimeIn ?? record.normalizedTimeIn ?? '',
+      )
+      const shiftOut = toTotalMinutes(
+        record.cscSlotOverrides?.pmDeparture ??
+          record.correctedTimeOut ??
+          record.normalizedTimeOut ??
+          '',
+      )
+
+      if (
+        schedAmOut !== null &&
+        schedPmIn !== null &&
+        schedPmIn > schedAmOut &&
+        shiftIn !== null &&
+        shiftOut !== null &&
+        shiftOut > shiftIn
+      ) {
+        const scheduleLunchOverlap = getIntervalOverlapMinutes(
+          shiftIn,
+          shiftOut,
+          schedAmOut,
+          schedPmIn,
+        )
+        const configuredLunch = getConfiguredLunchRangeMinutes(transformationConfig)
+        const actualLunchOverlap = configuredLunch
+          ? getIntervalOverlapMinutes(
+              shiftIn,
+              shiftOut,
+              configuredLunch.start,
+              configuredLunch.end,
+            )
+          : 0
+        lunchCreditMinutes = Math.max(0, scheduleLunchOverlap - actualLunchOverlap)
+      }
+    }
+
+    const undertime = calculateDailyUndertime(undertimeSlots, schedule, { lunchCreditMinutes })
     totalUndertimeAllMinutes += undertime.totalMinutes
 
     rows.push({
@@ -330,6 +498,10 @@ export function buildCscForm48Document(params: {
       amDeparture: formatCscCellTime(csc.amDeparture),
       pmArrival: formatCscCellTime(csc.pmArrival),
       pmDeparture: formatCscCellTime(csc.pmDeparture),
+      timeIn: formatCscCellTime(csc.timeIn),
+      timeOut: formatCscCellTime(csc.timeOut),
+      inferredSlots: csc.inferredSlots,
+      workedHours: effectiveHours,
       undertimeHours: undertime.totalMinutes > 0 ? undertime.hours : 0,
       undertimeMinutes: undertime.totalMinutes > 0 ? undertime.minutes : 0,
       totalUndertimeMinutes: undertime.totalMinutes,
@@ -340,21 +512,19 @@ export function buildCscForm48Document(params: {
   }
 
   const warnings: string[] = []
-  if (preserveOnlyUnresolvedCount > 0) {
-    warnings.push(
-      `${preserveOnlyUnresolvedCount} logged day(s) have single Time In/Out entries under "Preserve Only" mode. Choose an AM/PM interpretation rule in Attendance Records or set manual CSC slots to populate Form 48.`,
-    )
-  }
   if (incompleteOrInvalidCount > 0) {
     warnings.push(
       `${incompleteOrInvalidCount} day(s) have incomplete or invalid punches (e.g. missing Time Out). Review and correct them in Attendance Records.`,
     )
   }
-  if (unresolvedDaysCount > preserveOnlyUnresolvedCount + incompleteOrInvalidCount) {
-    const otherCount =
-      unresolvedDaysCount - preserveOnlyUnresolvedCount - incompleteOrInvalidCount
+  if (ambiguousReviewCount > 0) {
     warnings.push(
-      `${otherCount} day(s) could not be split automatically under the current AM/PM rule and require manual CSC slot review.`,
+      `${ambiguousReviewCount} day(s) do not fit the selected ${DTR_FORMAT_LABELS[transformationConfig.mode]} format and need manual review in Attendance Records.`,
+    )
+  }
+  if (inferredLunchCount > 0) {
+    warnings.push(
+      `${inferredLunchCount} day(s) use the configured lunch break (${transformationConfig.lunchStart}–${transformationConfig.lunchEnd}) to split a single Time In/Out. Those values are inferred settings, not independently recorded punches.`,
     )
   }
 
@@ -364,6 +534,7 @@ export function buildCscForm48Document(params: {
     month,
     monthLabel: formatMonthLabel(year, month),
     daysInMonth,
+    format: transformationConfig.mode,
     rows,
     totalUndertimeHours: Math.floor(totalUndertimeAllMinutes / 60),
     totalUndertimeMinutes: totalUndertimeAllMinutes % 60,
@@ -374,8 +545,19 @@ export function buildCscForm48Document(params: {
     inChargeName: schedule.defaultInChargeName.trim(),
     inChargeTitle: schedule.defaultInChargeTitle.trim() || 'In Charge',
     schedule,
+    transformationConfig,
     warnings,
   }
+}
+
+function buildDtrFileNameEmployeePart(employeeName: string): string {
+  return (
+    employeeName
+      .trim()
+      .replace(/[<>:"/\\|?*]+/g, '')
+      .replace(/\s+/g, '_')
+      .replace(/_+/g, '_') || 'Employee'
+  )
 }
 
 export function buildDtrPdfFileName(
@@ -383,11 +565,10 @@ export function buildDtrPdfFileName(
   year: number,
   month: number,
 ): string {
-  const safeName = employeeName
-    .trim()
-    .replace(/[<>:"/\\|?*]+/g, '')
-    .replace(/\s+/g, '_')
-    .replace(/_+/g, '_') || 'Employee'
   const monthName = formatMonthLabel(year, month).split(' ')[0] ?? String(month)
-  return `DTR_${safeName}_${monthName}_${year}.pdf`
+  return `DTR_${buildDtrFileNameEmployeePart(employeeName)}_${monthName}_${year}.pdf`
+}
+
+export function buildDtrAllMonthsPdfFileName(employeeName: string): string {
+  return `DTR_${buildDtrFileNameEmployeePart(employeeName)}_All_Months.pdf`
 }

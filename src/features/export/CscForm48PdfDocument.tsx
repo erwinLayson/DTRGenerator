@@ -1,6 +1,12 @@
 import { Document, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import type { CscForm48Document } from '../dtr/cscForm48.ts'
-import { formatCscCellTime } from '../dtr/cscForm48.ts'
+import {
+  DTR_FORMAT_LABELS,
+  formatDtrWorkedHours,
+  getDtrColumnGroups,
+  getDtrExpectedHoursText,
+  getPopulatedDtrRows,
+} from '../dtr/cscForm48.ts'
 
 const styles = StyleSheet.create({
   page: {
@@ -104,7 +110,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#f8fafc',
   },
   colDay: {
-    width: '9%',
+    width: '8%',
     borderRightWidth: 0.75,
     borderRightColor: '#0f172a',
     justifyContent: 'center',
@@ -112,12 +118,20 @@ const styles = StyleSheet.create({
     paddingVertical: 1.5,
   },
   colGroup: {
-    width: '32%',
+    flex: 1,
     borderRightWidth: 0.75,
     borderRightColor: '#0f172a',
   },
   colUndertimeGroup: {
-    width: '27%',
+    width: '24%',
+    borderRightWidth: 0.75,
+    borderRightColor: '#0f172a',
+  },
+  colTotalHours: {
+    width: '13%',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 1.5,
   },
   groupTopHeader: {
     borderBottomWidth: 0.75,
@@ -131,7 +145,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   subHeaderCellLeft: {
-    width: '50%',
+    flex: 1,
     borderRightWidth: 0.75,
     borderRightColor: '#0f172a',
     paddingVertical: 1.5,
@@ -140,14 +154,14 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   subHeaderCellRight: {
-    width: '50%',
+    flex: 1,
     paddingVertical: 1.5,
     textAlign: 'center',
     fontSize: 7.5,
     fontWeight: 'bold',
   },
   cellTime: {
-    width: '16%',
+    flex: 1,
     borderRightWidth: 0.75,
     borderRightColor: '#0f172a',
     justifyContent: 'center',
@@ -155,7 +169,7 @@ const styles = StyleSheet.create({
     paddingVertical: 1.5,
   },
   cellUndertimeHours: {
-    width: '13.5%',
+    width: '12%',
     borderRightWidth: 0.75,
     borderRightColor: '#0f172a',
     justifyContent: 'center',
@@ -163,7 +177,15 @@ const styles = StyleSheet.create({
     paddingVertical: 1.5,
   },
   cellUndertimeMinutes: {
-    width: '13.5%',
+    width: '12%',
+    borderRightWidth: 0.75,
+    borderRightColor: '#0f172a',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 1.5,
+  },
+  cellTotalHours: {
+    width: '13%',
     justifyContent: 'center',
     alignItems: 'center',
     paddingVertical: 1.5,
@@ -176,7 +198,7 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
   },
   totalLabelCell: {
-    width: '73%',
+    width: '63%',
     borderRightWidth: 0.75,
     borderRightColor: '#0f172a',
     justifyContent: 'center',
@@ -231,6 +253,17 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
     color: '#334155',
   },
+  inferredNote: {
+    marginTop: 4,
+    fontSize: 7,
+    color: '#475569',
+  },
+  formatLabel: {
+    marginTop: 2,
+    fontSize: 7.5,
+    fontStyle: 'italic',
+    color: '#475569',
+  },
 })
 
 interface CscForm48PdfDocumentProps {
@@ -241,7 +274,15 @@ export function CscForm48PdfDocument({ documents }: CscForm48PdfDocumentProps) {
   return (
     <Document title="CSC Form No. 48 Daily Time Record">
       {documents.map((doc) => {
-        const regularScheduleText = `${formatCscCellTime(doc.schedule.amArrival)}-${formatCscCellTime(doc.schedule.amDeparture)} / ${formatCscCellTime(doc.schedule.pmArrival)}-${formatCscCellTime(doc.schedule.pmDeparture)}`
+        const columnGroups = getDtrColumnGroups(doc.format)
+        const timeColumns = columnGroups.flatMap((group) => group.columns)
+        const regularScheduleText = getDtrExpectedHoursText(
+          doc.format,
+          doc.schedule,
+          doc.transformationConfig,
+        )
+        const populatedRows = getPopulatedDtrRows(doc.rows)
+        const inferredCount = populatedRows.filter((row) => row.inferredSlots?.length).length
 
         return (
           <Page
@@ -266,6 +307,8 @@ export function CscForm48PdfDocument({ documents }: CscForm48PdfDocumentProps) {
               <Text style={styles.monthLine}>{doc.monthLabel}</Text>
             </View>
 
+            <Text style={styles.formatLabel}>Format: {DTR_FORMAT_LABELS[doc.format]}</Text>
+
             <View style={styles.scheduleRow}>
               <Text style={styles.metaLabelItalic}>
                 Official hours for arrival and departure
@@ -282,21 +325,25 @@ export function CscForm48PdfDocument({ documents }: CscForm48PdfDocumentProps) {
                   <Text style={{ fontSize: 8, fontWeight: 'bold' }}>Day</Text>
                 </View>
 
-                <View style={styles.colGroup}>
-                  <Text style={styles.groupTopHeader}>A.M.</Text>
-                  <View style={styles.subHeaderRow}>
-                    <Text style={styles.subHeaderCellLeft}>Arrival</Text>
-                    <Text style={styles.subHeaderCellRight}>Departure</Text>
+                {columnGroups.map((group) => (
+                  <View key={group.label} style={styles.colGroup}>
+                    <Text style={styles.groupTopHeader}>{group.label}</Text>
+                    <View style={styles.subHeaderRow}>
+                      {group.columns.map((column, index) => (
+                        <Text
+                          key={column.key}
+                          style={
+                            index < group.columns.length - 1
+                              ? styles.subHeaderCellLeft
+                              : styles.subHeaderCellRight
+                          }
+                        >
+                          {column.label}
+                        </Text>
+                      ))}
+                    </View>
                   </View>
-                </View>
-
-                <View style={styles.colGroup}>
-                  <Text style={styles.groupTopHeader}>P.M.</Text>
-                  <View style={styles.subHeaderRow}>
-                    <Text style={styles.subHeaderCellLeft}>Arrival</Text>
-                    <Text style={styles.subHeaderCellRight}>Departure</Text>
-                  </View>
-                </View>
+                ))}
 
                 <View style={styles.colUndertimeGroup}>
                   <Text style={styles.groupTopHeader}>UNDERTIME</Text>
@@ -305,10 +352,16 @@ export function CscForm48PdfDocument({ documents }: CscForm48PdfDocumentProps) {
                     <Text style={styles.subHeaderCellRight}>Minutes</Text>
                   </View>
                 </View>
+
+                <View style={styles.colTotalHours}>
+                  <Text style={{ fontSize: 7.5, fontWeight: 'bold', textAlign: 'center' }}>
+                    Total Hours
+                  </Text>
+                </View>
               </View>
 
-              {/* 1-31 Rows */}
-              {doc.rows.map((row) => (
+              {/* Populated Rows */}
+              {populatedRows.map((row) => (
                 <View
                   key={row.day}
                   style={styles.tableRow}
@@ -318,18 +371,20 @@ export function CscForm48PdfDocument({ documents }: CscForm48PdfDocumentProps) {
                       {row.day}
                     </Text>
                   </View>
-                  <View style={styles.cellTime}>
-                    <Text style={styles.cellText}>{row.amArrival}</Text>
-                  </View>
-                  <View style={styles.cellTime}>
-                    <Text style={styles.cellText}>{row.amDeparture}</Text>
-                  </View>
-                  <View style={styles.cellTime}>
-                    <Text style={styles.cellText}>{row.pmArrival}</Text>
-                  </View>
-                  <View style={styles.cellTime}>
-                    <Text style={styles.cellText}>{row.pmDeparture}</Text>
-                  </View>
+                  {timeColumns.map((column) => {
+                    const isInferred =
+                      (column.key === 'amDeparture' &&
+                        row.inferredSlots?.includes('lunchStart')) ||
+                      (column.key === 'pmArrival' && row.inferredSlots?.includes('lunchEnd'))
+                    return (
+                      <View key={column.key} style={styles.cellTime}>
+                        <Text style={styles.cellText}>
+                          {row[column.key]}
+                          {isInferred ? '*' : ''}
+                        </Text>
+                      </View>
+                    )
+                  })}
                   <View style={styles.cellUndertimeHours}>
                     <Text style={styles.cellText}>
                       {row.undertimeHours !== null && row.totalUndertimeMinutes > 0
@@ -342,6 +397,11 @@ export function CscForm48PdfDocument({ documents }: CscForm48PdfDocumentProps) {
                       {row.undertimeMinutes !== null && row.totalUndertimeMinutes > 0
                         ? String(row.undertimeMinutes)
                         : ''}
+                    </Text>
+                  </View>
+                  <View style={styles.cellTotalHours}>
+                    <Text style={styles.cellText}>
+                      {formatDtrWorkedHours(row.workedHours)}
                     </Text>
                   </View>
                 </View>
@@ -364,8 +424,20 @@ export function CscForm48PdfDocument({ documents }: CscForm48PdfDocumentProps) {
                     {String(doc.totalUndertimeMinutes)}
                   </Text>
                 </View>
+                <View style={styles.cellTotalHours}>
+                  <Text style={styles.totalValueText}>
+                    {formatDtrWorkedHours(doc.totalWorkedHours)}
+                  </Text>
+                </View>
               </View>
             </View>
+
+            {inferredCount > 0 && (
+              <Text style={styles.inferredNote}>
+                * Lunch Out / Lunch In marked with an asterisk are configured boundaries used to
+                split a single Time In / Time Out; they are not independently recorded punches.
+              </Text>
+            )}
 
             <Text style={styles.certText}>
               I CERTIFY on my honor that the above is a true and correct report of the hours

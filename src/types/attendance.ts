@@ -149,14 +149,16 @@ export interface RawAttendanceRow {
 
 export type SourceAttendanceStatus = 'complete' | 'incomplete' | 'empty' | 'invalid'
 
-export type AttendanceTransformationMode =
-  | 'preserve_only'
-  | 'split_with_lunch'
+export type DtrDisplayFormat =
+  | 'full_day'
   | 'morning_only'
   | 'afternoon_only'
+  | 'simple'
+
+export type AttendanceTransformationMode = DtrDisplayFormat
 
 export interface AttendanceTransformationConfig {
-  mode: AttendanceTransformationMode
+  mode: DtrDisplayFormat
   lunchStart: string
   lunchEnd: string
 }
