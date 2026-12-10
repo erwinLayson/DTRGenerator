@@ -74,7 +74,6 @@ export interface DtrPdfLayoutPreset {
     name: number
     nameCaption: number
     meta: number
-    formatLabel: number
     schedule: number
     groupHeader: number
     subHeader: number
@@ -132,7 +131,6 @@ export const DTR_PDF_LAYOUT_PRESETS: Record<DtrPdfLayout, DtrPdfLayoutPreset> = 
       name: 10,
       nameCaption: 7.5,
       meta: 8.5,
-      formatLabel: 7.5,
       schedule: 8,
       groupHeader: 8.5,
       subHeader: 7.5,
@@ -186,7 +184,6 @@ export const DTR_PDF_LAYOUT_PRESETS: Record<DtrPdfLayout, DtrPdfLayoutPreset> = 
       name: 8,
       nameCaption: 6,
       meta: 7,
-      formatLabel: 6,
       schedule: 6,
       groupHeader: 6.5,
       subHeader: 5.5,

@@ -1,7 +1,6 @@
 import { Document, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import type { CscForm48Document } from '../dtr/cscForm48.ts'
 import {
-  DTR_FORMAT_LABELS,
   formatDtrWorkedHours,
   getDtrColumnGroups,
   getDtrExpectedHoursText,
@@ -101,22 +100,49 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       fontSize: t.meta,
       fontWeight: 'bold',
     },
-    formatLabel: {
-      marginTop: 1.5,
-      fontSize: t.formatLabel,
-      fontStyle: 'italic',
-      color: '#475569',
-    },
     scheduleRow: {
       marginTop: s.scheduleMarginTop,
-      flexDirection: isSideBySide ? 'column' : 'row',
+      flexDirection: 'row',
       justifyContent: 'space-between',
-      alignItems: isSideBySide ? 'flex-start' : 'flex-end',
-      gap: isSideBySide ? 1.5 : 8,
+      alignItems: 'flex-start',
+      gap: isSideBySide ? 6 : 10,
     },
-    scheduleText: {
+    scheduleLabelWrap: {
+      flex: 1,
+      minWidth: 0,
+    },
+    scheduleLabelItalic: {
       fontSize: t.schedule,
-      color: '#1e293b',
+      fontStyle: 'italic',
+      color: '#334155',
+    },
+    scheduleRight: {
+      flexShrink: 0,
+      minWidth: isSideBySide ? 118 : 165,
+      alignItems: 'stretch',
+      gap: 1.5,
+    },
+    scheduleLineRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 3,
+    },
+    schedulePrefixItalic: {
+      width: isSideBySide ? 42 : 56,
+      fontSize: t.schedule,
+      fontStyle: 'italic',
+      color: '#334155',
+    },
+    scheduleValueLine: {
+      flex: 1,
+      fontSize: t.schedule,
+      color: '#0f172a',
+      fontWeight: 'bold',
+      textAlign: 'center',
+      borderBottomWidth: 0.75,
+      borderBottomColor: '#334155',
+      paddingHorizontal: 3,
+      paddingBottom: 0.5,
     },
     table: {
       marginTop: s.tableMarginTop,
@@ -341,15 +367,22 @@ export function CscForm48PdfSheetContent({ doc, styles }: CscForm48PdfSheetConte
         <Text style={styles.monthLine}>{doc.monthLabel}</Text>
       </View>
 
-      <Text style={styles.formatLabel}>Format: {DTR_FORMAT_LABELS[doc.format]}</Text>
-
       <View style={styles.scheduleRow}>
-        <Text style={styles.metaLabelItalic}>
-          Official hours for arrival and departure
-        </Text>
-        <Text style={styles.scheduleText}>
-          Regular days: {regularScheduleText}   Saturdays: ________
-        </Text>
+        <View style={styles.scheduleLabelWrap}>
+          <Text style={styles.scheduleLabelItalic}>
+            Official hours for arrival and departure
+          </Text>
+        </View>
+        <View style={styles.scheduleRight}>
+          <View style={styles.scheduleLineRow}>
+            <Text style={styles.schedulePrefixItalic}>Regular days:</Text>
+            <Text style={styles.scheduleValueLine}>{regularScheduleText}</Text>
+          </View>
+          <View style={styles.scheduleLineRow}>
+            <Text style={styles.schedulePrefixItalic}>Saturdays:</Text>
+            <Text style={styles.scheduleValueLine}>{'\u00A0'}</Text>
+          </View>
+        </View>
       </View>
 
       <View style={styles.table}>

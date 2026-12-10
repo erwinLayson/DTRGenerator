@@ -1,7 +1,6 @@
 import { forwardRef } from 'react'
 import type { CscForm48Document } from './cscForm48.ts'
 import {
-  DTR_FORMAT_LABELS,
   formatDtrWorkedHours,
   getDtrColumnGroups,
   getDtrExpectedHoursText,
@@ -72,9 +71,15 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
         </div>
 
         {/* Month & Official Hours */}
-        <div className="mt-3 space-y-1.5 text-xs">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <span className="italic text-slate-700">For the month of</span>
+        <div
+          className={
+            isCompact
+              ? 'mt-2.5 space-y-1 text-[10px]'
+              : 'mt-3 space-y-1.5 text-[11px]'
+          }
+        >
+          <div className="flex items-baseline gap-2">
+            <span className="shrink-0 italic text-slate-700">For the month of</span>
             <span
               className={
                 isCompact
@@ -86,35 +91,29 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
             </span>
           </div>
 
-          <div className="text-[10px] italic text-slate-600">
-            Format: {DTR_FORMAT_LABELS[doc.format]}
-          </div>
-
           <div
             className={
               isCompact
-                ? 'flex flex-col gap-0.5'
-                : 'flex flex-row flex-wrap items-baseline justify-between gap-2'
+                ? 'flex flex-row items-baseline justify-between gap-2'
+                : 'flex flex-row items-baseline justify-between gap-4'
             }
           >
-            <span className="italic text-slate-700">Official hours for arrival and departure</span>
-            <div className="flex flex-row flex-wrap items-baseline gap-x-3 gap-y-0.5">
-              <span className={isCompact ? 'whitespace-nowrap text-[10px]' : 'whitespace-nowrap text-[11px]'}>
-                Regular days:{' '}
-                <span className="border-b border-slate-700 px-1 font-medium tabular-nums">
-                  {regularScheduleText}
-                </span>
+            <span className="min-w-0 flex-1 italic leading-snug text-slate-700">
+              Official hours for arrival and departure
+            </span>
+            <div
+              className={
+                isCompact
+                  ? 'grid shrink-0 grid-cols-[auto_minmax(96px,1fr)] items-baseline gap-x-1.5 gap-y-0.5'
+                  : 'grid shrink-0 grid-cols-[auto_minmax(130px,1fr)] items-baseline gap-x-2 gap-y-0.5'
+              }
+            >
+              <span className="italic text-slate-700">Regular days:</span>
+              <span className="border-b border-slate-700 px-1 text-center font-medium tabular-nums">
+                {regularScheduleText}
               </span>
-              <span className={isCompact ? 'whitespace-nowrap text-[10px]' : 'whitespace-nowrap text-[11px]'}>
-                Saturdays:{' '}
-                <span
-                  className={
-                    isCompact
-                      ? 'inline-block w-10 border-b border-slate-700'
-                      : 'inline-block w-14 border-b border-slate-700'
-                  }
-                />
-              </span>
+              <span className="italic text-slate-700">Saturdays:</span>
+              <span className="border-b border-slate-700 px-1">&nbsp;</span>
             </div>
           </div>
         </div>
