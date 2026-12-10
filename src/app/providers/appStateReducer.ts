@@ -1,4 +1,8 @@
 import {
+  evaluateCustomDtrRow,
+  recalculateCustomDtrRecord,
+} from '../../features/custom-dtr/customDtrProcessing.ts'
+import {
   applyManualRecordCorrection,
   buildEmployeesFromWorkbooks,
   buildSourceRecordsFromGenericRows,
@@ -15,6 +19,8 @@ import type {
   AttendanceTransformationConfig,
   ColumnMapping,
   CscSlotOverrides,
+  CustomDtrDayEntry,
+  CustomDtrRecord,
   DtrPaperSize,
   DtrPdfLayout,
   DtrPeriodSelection,
@@ -104,6 +110,54 @@ export type AppAction =
       payload: DtrPaperSize
     }
   | {
+      type: 'UPSERT_CUSTOM_DTR_RECORD'
+      payload: CustomDtrRecord
+    }
+  | {
+      type: 'SELECT_CUSTOM_DTR_RECORD'
+      payload: string | null
+    }
+  | {
+      type: 'REMOVE_CUSTOM_DTR_RECORD'
+      payload: string
+    }
+  | {
+      type: 'UPDATE_CUSTOM_DTR_ROW'
+      payload: {
+        recordId: string
+        date: string
+        updates: Partial<
+          Pick<
+            CustomDtrDayEntry,
+            'amArrival' | 'amDeparture' | 'pmArrival' | 'pmDeparture' | 'remarks'
+          >
+        >
+      }
+    }
+  | {
+      type: 'CLEAR_CUSTOM_DTR_ROW'
+      payload: { recordId: string; date: string }
+    }
+  | {
+      type: 'UPDATE_CUSTOM_DTR_OPTIONS'
+      payload: {
+        recordId: string
+        updates: Partial<
+          Pick<
+            CustomDtrRecord,
+            | 'employeeName'
+            | 'employeeCode'
+            | 'department'
+            | 'linkedEmployeeId'
+            | 'format'
+            | 'lunchBreakEnabled'
+            | 'lunchStart'
+            | 'lunchEnd'
+          >
+        >
+      }
+    }
+  | {
       type: 'SET_IMPORT_DATA'
       payload: { rawRows: RawAttendanceRow[]; importIssues: ImportIssue[] }
     }
@@ -137,6 +191,8 @@ export function createInitialAppState(): AppState {
     selectedEmployeeId: null,
     sourceAttendanceRecords: [],
     attendanceRecords: [],
+    customDtrRecords: [],
+    activeCustomDtrId: null,
     transformationConfig: { ...DEFAULT_TRANSFORMATION_CONFIG },
     pdfLayout: DEFAULT_PDF_LAYOUT,
     paperSize: DEFAULT_PAPER_SIZE,
@@ -487,6 +543,135 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
           lastUpdatedAt: now,
         },
       }
+
+    case 'UPSERT_CUSTOM_DTR_RECORD': {
+      const exists = state.customDtrRecords.some((r) => r.id === action.payload.id)
+      const nextRecords = exists
+        ? state.customDtrRecords.map((r) =>
+            r.id === action.payload.id ? { ...action.payload, updatedAt: now } : r,
+          )
+        : [...state.customDtrRecords, { ...action.payload, updatedAt: now }]
+      return {
+        ...state,
+        customDtrRecords: nextRecords,
+        activeCustomDtrId: action.payload.id,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
+    }
+
+    case 'SELECT_CUSTOM_DTR_RECORD':
+      return {
+        ...state,
+        activeCustomDtrId: action.payload,
+      }
+
+    case 'REMOVE_CUSTOM_DTR_RECORD': {
+      const nextRecords = state.customDtrRecords.filter((r) => r.id !== action.payload)
+      const nextActive =
+        state.activeCustomDtrId === action.payload
+          ? (nextRecords[0]?.id ?? null)
+          : state.activeCustomDtrId
+      return {
+        ...state,
+        customDtrRecords: nextRecords,
+        activeCustomDtrId: nextActive,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
+    }
+
+    case 'UPDATE_CUSTOM_DTR_ROW': {
+      const { recordId, date, updates } = action.payload
+      const nextRecords = state.customDtrRecords.map((record) => {
+        if (record.id !== recordId) return record
+        const options = {
+          format: record.format,
+          lunchBreakEnabled: record.lunchBreakEnabled,
+          lunchStart: record.lunchStart,
+          lunchEnd: record.lunchEnd,
+        }
+        return {
+          ...record,
+          updatedAt: now,
+          rows: record.rows.map((row) =>
+            row.date === date ? evaluateCustomDtrRow({ ...row, ...updates }, options) : row,
+          ),
+        }
+      })
+      return {
+        ...state,
+        customDtrRecords: nextRecords,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
+    }
+
+    case 'CLEAR_CUSTOM_DTR_ROW': {
+      const { recordId, date } = action.payload
+      const nextRecords = state.customDtrRecords.map((record) => {
+        if (record.id !== recordId) return record
+        const options = {
+          format: record.format,
+          lunchBreakEnabled: record.lunchBreakEnabled,
+          lunchStart: record.lunchStart,
+          lunchEnd: record.lunchEnd,
+        }
+        return {
+          ...record,
+          updatedAt: now,
+          rows: record.rows.map((row) =>
+            row.date === date
+              ? evaluateCustomDtrRow(
+                  {
+                    ...row,
+                    amArrival: '',
+                    amDeparture: '',
+                    pmArrival: '',
+                    pmDeparture: '',
+                    remarks: '',
+                  },
+                  options,
+                )
+              : row,
+          ),
+        }
+      })
+      return {
+        ...state,
+        customDtrRecords: nextRecords,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
+    }
+
+    case 'UPDATE_CUSTOM_DTR_OPTIONS': {
+      const { recordId, updates } = action.payload
+      const nextRecords = state.customDtrRecords.map((record) => {
+        if (record.id !== recordId) return record
+        return recalculateCustomDtrRecord({
+          ...record,
+          ...updates,
+          updatedAt: now,
+        })
+      })
+      return {
+        ...state,
+        customDtrRecords: nextRecords,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
+    }
 
     case 'SET_IMPORT_DATA':
       return {

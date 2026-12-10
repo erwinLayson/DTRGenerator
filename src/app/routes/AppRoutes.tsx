@@ -2,6 +2,7 @@ import { Link, Route, Routes } from 'react-router-dom'
 import { Button, EmptyState } from '../../components/ui/index.ts'
 import { AttendanceRecordsPage } from '../../features/attendance/AttendanceRecordsPage.tsx'
 import { SettingsPage } from '../../features/attendance/SettingsPage.tsx'
+import { CustomDtrPage } from '../../features/custom-dtr/CustomDtrPage.tsx'
 import { DashboardPage } from '../../features/dashboard/DashboardPage.tsx'
 import { DtrPreviewPage } from '../../features/dtr/DtrPreviewPage.tsx'
 import { EmployeesPage } from '../../features/employees/EmployeesPage.tsx'
@@ -32,6 +33,7 @@ export function AppRoutes() {
       <Route path="/imported-data" element={<ImportedDataPage />} />
       <Route path="/employees" element={<EmployeesPage />} />
       <Route path="/attendance" element={<AttendanceRecordsPage />} />
+      <Route path="/custom-dtr" element={<CustomDtrPage />} />
       <Route path="/dtr-preview" element={<DtrPreviewPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="*" element={<NotFoundPage />} />

@@ -1,4 +1,5 @@
 import {
+  CalendarPlus,
   Clock,
   FileSpreadsheet,
   FileText,
@@ -47,6 +48,12 @@ export const NAV_ITEMS: NavItem[] = [
     label: 'Attendance Records',
     icon: Clock,
     group: 'data',
+  },
+  {
+    to: '/custom-dtr',
+    label: 'Create Custom DTR',
+    icon: CalendarPlus,
+    group: 'output',
   },
   {
     to: '/dtr-preview',

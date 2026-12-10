@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  CalendarPlus,
   CheckCircle2,
   Clock,
   Download,
@@ -413,9 +414,17 @@ export function DtrPreviewPage() {
           title="DTR Preview"
           description="Preview the official Philippine Civil Service Commission (CSC) Form No. 48 document before printing or exporting to PDF."
           actions={
-            <Link to="/employees">
-              <Button variant="outline">Select Employee</Button>
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link to="/custom-dtr">
+                <Button variant="primary">
+                  <CalendarPlus className="h-4 w-4" aria-hidden={true} />
+                  Create Custom DTR
+                </Button>
+              </Link>
+              <Link to="/employees">
+                <Button variant="outline">Select Employee</Button>
+              </Link>
+            </div>
           }
         />
 
@@ -423,14 +432,22 @@ export function DtrPreviewPage() {
           icon={FileText}
           badge={<Badge variant="neutral">No Document Selected</Badge>}
           title="No employee DTR ready for preview"
-          description="Import attendance records and select an employee to render their CSC Form No. 48 Daily Time Record for printing or PDF export."
+          description="Import attendance records and select an employee, or create a custom DTR record manually without an Excel file."
           action={
-            <Link to="/upload">
-              <Button variant="primary">
-                <Upload className="h-4 w-4" aria-hidden={true} />
-                Start by Uploading Excel
-              </Button>
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Link to="/upload">
+                <Button variant="primary">
+                  <Upload className="h-4 w-4" aria-hidden={true} />
+                  Start by Uploading Excel
+                </Button>
+              </Link>
+              <Link to="/custom-dtr">
+                <Button variant="outline">
+                  <CalendarPlus className="h-4 w-4" aria-hidden={true} />
+                  Create Custom DTR
+                </Button>
+              </Link>
+            </div>
           }
         />
       </PageLayout>
@@ -446,6 +463,12 @@ export function DtrPreviewPage() {
           description="Preview, print, and export official Philippine Civil Service Commission (CSC) Form No. 48 Daily Time Records."
           actions={
             <>
+              <Link to="/custom-dtr">
+                <Button variant="outline" size="sm">
+                  <CalendarPlus className="h-3.5 w-3.5" aria-hidden={true} />
+                  Create Custom DTR
+                </Button>
+              </Link>
               <Button
                 variant="outline"
                 size="sm"

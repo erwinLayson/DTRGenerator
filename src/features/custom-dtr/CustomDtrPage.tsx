@@ -1,0 +1,1465 @@
+import {
+  AlertTriangle,
+  CalendarDays,
+  CalendarPlus,
+  CheckCircle2,
+  Clock,
+  Download,
+  Eraser,
+  Eye,
+  FileText,
+  Plus,
+  Printer,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useReactToPrint } from 'react-to-print'
+import {
+  Badge,
+  Button,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  ContentCard,
+  DataTable,
+  EmptyState,
+  ErrorState,
+  FilterPanel,
+  PageHeader,
+  PageLayout,
+  SectionHeader,
+  StatCard,
+  StatusBadge,
+} from '../../components/ui/index.ts'
+import { useAppState } from '../../hooks/useAppState.ts'
+import { useToast } from '../../hooks/useToast.ts'
+import type {
+  CustomDtrRecord,
+  DtrDisplayFormat,
+  DtrPaperSize,
+  DtrPdfLayout,
+} from '../../types/index.ts'
+import { DEFAULT_TRANSFORMATION_CONFIG } from '../../utils/scheduleValidation.ts'
+import { CscForm48Sheet } from '../dtr/CscForm48Sheet.tsx'
+import {
+  buildDtrAllMonthsPdfFileName,
+  buildDtrPdfFileName,
+  DTR_FORMAT_LABELS,
+} from '../dtr/cscForm48.ts'
+import {
+  buildPdfLayoutPageSummary,
+  chunkDocumentsForPdfLayout,
+  createTrackedPdfObjectUrl,
+  DTR_PAPER_SIZE_PRESETS,
+  DTR_PDF_LAYOUT_PRESETS,
+  generateCscForm48PdfBlob,
+  triggerBlobDownload,
+} from '../export/index.ts'
+import {
+  buildCustomDtrDocuments,
+  clampDateToMonth,
+  computeCustomDtrSummary,
+  extractMonthsInRange,
+  generateCustomDtrRows,
+  getRowStatusLabel,
+  validateCustomDateRange,
+} from './customDtrProcessing.ts'
+
+const MONTH_OPTIONS = [
+  { value: 1, label: 'January' },
+  { value: 2, label: 'February' },
+  { value: 3, label: 'March' },
+  { value: 4, label: 'April' },
+  { value: 5, label: 'May' },
+  { value: 6, label: 'June' },
+  { value: 7, label: 'July' },
+  { value: 8, label: 'August' },
+  { value: 9, label: 'September' },
+  { value: 10, label: 'October' },
+  { value: 11, label: 'November' },
+  { value: 12, label: 'December' },
+]
+
+function getDefaultDateRange(): { startDate: string; endDate: string } {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const lastDay = new Date(y, now.getMonth() + 1, 0).getDate()
+  return {
+    startDate: `${y}-${m}-01`,
+    endDate: `${y}-${m}-${String(lastDay).padStart(2, '0')}`,
+  }
+}
+
+export function CustomDtrPage() {
+  const { state, dispatch } = useAppState()
+  const { showToast } = useToast()
+
+  const activeRecord = useMemo(
+    () =>
+      state.customDtrRecords.find((r) => r.id === state.activeCustomDtrId) ??
+      state.customDtrRecords[0] ??
+      null,
+    [state.customDtrRecords, state.activeCustomDtrId],
+  )
+
+  const initialDates = useMemo(() => getDefaultDateRange(), [])
+
+  const [employeeName, setEmployeeName] = useState(activeRecord?.employeeName ?? '')
+  const [employeeCode, setEmployeeCode] = useState(activeRecord?.employeeCode ?? '')
+  const [linkedEmployeeId, setLinkedEmployeeId] = useState<string | undefined>(
+    activeRecord?.linkedEmployeeId,
+  )
+  const [startDate, setStartDate] = useState(activeRecord?.startDate ?? initialDates.startDate)
+  const [endDate, setEndDate] = useState(activeRecord?.endDate ?? initialDates.endDate)
+  const [startMonth, setStartMonth] = useState(
+    Number((activeRecord?.startDate ?? initialDates.startDate).slice(5, 7)),
+  )
+  const [startYear, setStartYear] = useState(
+    Number((activeRecord?.startDate ?? initialDates.startDate).slice(0, 4)),
+  )
+  const [endMonth, setEndMonth] = useState(
+    Number((activeRecord?.endDate ?? initialDates.endDate).slice(5, 7)),
+  )
+  const [endYear, setEndYear] = useState(
+    Number((activeRecord?.endDate ?? initialDates.endDate).slice(0, 4)),
+  )
+  const [format, setFormat] = useState<DtrDisplayFormat>(
+    activeRecord?.format ?? state.transformationConfig.mode,
+  )
+  const [lunchBreakEnabled, setLunchBreakEnabled] = useState(
+    activeRecord?.lunchBreakEnabled ??
+      Boolean(state.transformationConfig.lunchStart && state.transformationConfig.lunchEnd),
+  )
+  const [lunchStart, setLunchStart] = useState(
+    activeRecord?.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
+  )
+  const [lunchEnd, setLunchEnd] = useState(
+    activeRecord?.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
+  )
+
+  const [monthFilter, setMonthFilter] = useState<string>('ALL')
+  const [onlyLoggedOrFlagged, setOnlyLoggedOrFlagged] = useState(false)
+  const [formErrors, setFormErrors] = useState<string[]>([])
+
+  const printRef = useRef<HTMLDivElement>(null)
+  const pdfPreviewDialogRef = useRef<HTMLDialogElement>(null)
+  const pdfPreviewUrlRef = useRef<string | null>(null)
+  const previewRequestSeqRef = useRef(0)
+
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false)
+  const [isPdfPreviewOpen, setIsPdfPreviewOpen] = useState(false)
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
+
+  const rangeValidation = useMemo(
+    () =>
+      validateCustomDateRange({
+        employeeName,
+        startDate,
+        endDate,
+        startMonth,
+        startYear,
+        endMonth,
+        endYear,
+      }),
+    [employeeName, startDate, endDate, startMonth, startYear, endMonth, endYear],
+  )
+
+  const syncStartDatePicker = (nextDate: string) => {
+    setStartDate(nextDate)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      setStartYear(Number(nextDate.slice(0, 4)))
+      setStartMonth(Number(nextDate.slice(5, 7)))
+    }
+    setFormErrors([])
+  }
+
+  const syncEndDatePicker = (nextDate: string) => {
+    setEndDate(nextDate)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+      setEndYear(Number(nextDate.slice(0, 4)))
+      setEndMonth(Number(nextDate.slice(5, 7)))
+    }
+    setFormErrors([])
+  }
+
+  const syncStartMonthOrYear = (nextYear: number, nextMonth: number) => {
+    setStartYear(nextYear)
+    setStartMonth(nextMonth)
+    if (Number.isInteger(nextYear) && nextYear >= 1900 && nextYear <= 2199) {
+      const currentDay = Number(startDate.slice(8, 10)) || 1
+      setStartDate(clampDateToMonth(nextYear, nextMonth, currentDay))
+    }
+    setFormErrors([])
+  }
+
+  const syncEndMonthOrYear = (nextYear: number, nextMonth: number) => {
+    setEndYear(nextYear)
+    setEndMonth(nextMonth)
+    if (Number.isInteger(nextYear) && nextYear >= 1900 && nextYear <= 2199) {
+      const currentDay = Number(endDate.slice(8, 10)) || 1
+      setEndDate(clampDateToMonth(nextYear, nextMonth, currentDay))
+    }
+    setFormErrors([])
+  }
+
+  const loadDraftIntoForm = (rec: CustomDtrRecord) => {
+    setEmployeeName(rec.employeeName)
+    setEmployeeCode(rec.employeeCode ?? '')
+    setLinkedEmployeeId(rec.linkedEmployeeId)
+    setStartDate(rec.startDate)
+    setEndDate(rec.endDate)
+    setStartYear(Number(rec.startDate.slice(0, 4)))
+    setStartMonth(Number(rec.startDate.slice(5, 7)))
+    setEndYear(Number(rec.endDate.slice(0, 4)))
+    setEndMonth(Number(rec.endDate.slice(5, 7)))
+    setFormat(rec.format)
+    setLunchBreakEnabled(rec.lunchBreakEnabled)
+    setLunchStart(rec.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart)
+    setLunchEnd(rec.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd)
+    setMonthFilter('ALL')
+    setFormErrors([])
+  }
+
+  const handleGenerateRows = () => {
+    if (!rangeValidation.valid) {
+      setFormErrors(rangeValidation.errors)
+      return
+    }
+
+    setFormErrors([])
+    const now = Date.now()
+    const rows = generateCustomDtrRows(
+      startDate,
+      endDate,
+      activeRecord ? activeRecord.rows : [],
+      {
+        format,
+        lunchBreakEnabled,
+        lunchStart,
+        lunchEnd,
+      },
+    )
+
+    const record: CustomDtrRecord = {
+      id: activeRecord?.id ?? `custom-dtr-${now}`,
+      linkedEmployeeId,
+      employeeName: employeeName.trim(),
+      employeeCode: employeeCode.trim() || undefined,
+      startDate,
+      endDate,
+      format,
+      lunchBreakEnabled,
+      lunchStart,
+      lunchEnd,
+      rows,
+      createdAt: activeRecord?.createdAt ?? now,
+      updatedAt: now,
+    }
+
+    dispatch({ type: 'UPSERT_CUSTOM_DTR_RECORD', payload: record })
+    setMonthFilter('ALL')
+    showToast({
+      title: activeRecord ? 'Custom DTR range updated' : 'Custom DTR table generated',
+      description: `Generated ${rows.length} calendar day(s) from ${startDate} to ${endDate}.`,
+      variant: 'success',
+    })
+  }
+
+  const handleStartNewDraft = () => {
+    const now = Date.now()
+    const freshDates = getDefaultDateRange()
+    const newId = `custom-dtr-${now}`
+    const emptyDraft: CustomDtrRecord = {
+      id: newId,
+      employeeName: '',
+      startDate: freshDates.startDate,
+      endDate: freshDates.endDate,
+      format: state.transformationConfig.mode,
+      lunchBreakEnabled: Boolean(
+        state.transformationConfig.lunchStart && state.transformationConfig.lunchEnd,
+      ),
+      lunchStart:
+        state.transformationConfig.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
+      lunchEnd:
+        state.transformationConfig.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
+      rows: [],
+      createdAt: now,
+      updatedAt: now,
+    }
+    dispatch({ type: 'SELECT_CUSTOM_DTR_RECORD', payload: null })
+    loadDraftIntoForm(emptyDraft)
+  }
+
+  const summary = useMemo(
+    () => (activeRecord ? computeCustomDtrSummary(activeRecord) : null),
+    [activeRecord],
+  )
+
+  const monthsInRecord = useMemo(
+    () =>
+      activeRecord
+        ? extractMonthsInRange(activeRecord.startDate, activeRecord.endDate)
+        : [],
+    [activeRecord],
+  )
+
+  const filteredRows = useMemo(() => {
+    if (!activeRecord) return []
+    return activeRecord.rows.filter((row) => {
+      if (monthFilter !== 'ALL') {
+        const key = `${row.year}-${String(row.month).padStart(2, '0')}`
+        if (key !== monthFilter) return false
+      }
+      if (onlyLoggedOrFlagged && row.status === 'empty' && !row.remarks.trim()) {
+        return false
+      }
+      return true
+    })
+  }, [activeRecord, monthFilter, onlyLoggedOrFlagged])
+
+  const customDocuments = useMemo(
+    () =>
+      activeRecord && activeRecord.rows.length > 0 && activeRecord.employeeName.trim()
+        ? buildCustomDtrDocuments(activeRecord, state.scheduleConfig)
+        : [],
+    [activeRecord, state.scheduleConfig],
+  )
+
+  const selectedLayoutPreset = DTR_PDF_LAYOUT_PRESETS[state.pdfLayout]
+  const selectedPaperPreset = DTR_PAPER_SIZE_PRESETS[state.paperSize]
+
+  const sideBySidePages = useMemo(
+    () => chunkDocumentsForPdfLayout(customDocuments, 'side_by_side'),
+    [customDocuments],
+  )
+
+  const pdfSummary = useMemo(
+    () => buildPdfLayoutPageSummary(customDocuments, state.pdfLayout, state.paperSize),
+    [customDocuments, state.pdfLayout, state.paperSize],
+  )
+
+  useEffect(() => {
+    pdfPreviewUrlRef.current = pdfPreviewUrl
+  }, [pdfPreviewUrl])
+
+  useEffect(() => {
+    const dialog = pdfPreviewDialogRef.current
+    if (!dialog) return
+    if (isPdfPreviewOpen && !dialog.open) {
+      dialog.showModal()
+    } else if (!isPdfPreviewOpen && dialog.open) {
+      dialog.close()
+    }
+  }, [isPdfPreviewOpen])
+
+  const closePdfPreview = useCallback(() => {
+    setIsPdfPreviewOpen(false)
+    if (pdfPreviewUrlRef.current) {
+      dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrlRef.current })
+      pdfPreviewUrlRef.current = null
+      setPdfPreviewUrl(null)
+    }
+  }, [dispatch])
+
+  const renderPreviewBlob = useCallback(
+    async (
+      docs: typeof customDocuments,
+      layout: DtrPdfLayout,
+      paperSize: DtrPaperSize,
+    ) => {
+      if (docs.length === 0) return
+      const seq = ++previewRequestSeqRef.current
+      setIsGeneratingPdf(true)
+      try {
+        const blob = await generateCscForm48PdfBlob(docs, layout, paperSize)
+        if (seq !== previewRequestSeqRef.current) return
+        if (pdfPreviewUrlRef.current) {
+          dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrlRef.current })
+        }
+        const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
+          dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
+        )
+        pdfPreviewUrlRef.current = url
+        setPdfPreviewUrl(url)
+      } catch (error) {
+        if (seq !== previewRequestSeqRef.current) return
+        showToast({
+          title: 'PDF preview failed',
+          description:
+            error instanceof Error ? error.message : 'Unable to generate PDF preview.',
+          variant: 'error',
+        })
+      } finally {
+        if (seq === previewRequestSeqRef.current) {
+          setIsGeneratingPdf(false)
+        }
+      }
+    },
+    [dispatch, showToast],
+  )
+
+  const handlePreviewPdf = () => {
+    if (customDocuments.length === 0) return
+    setIsPdfPreviewOpen(true)
+    void renderPreviewBlob(customDocuments, state.pdfLayout, state.paperSize)
+  }
+
+  const handleDownloadPdf = async () => {
+    if (!activeRecord || customDocuments.length === 0) return
+    setIsGeneratingPdf(true)
+    try {
+      const blob = await generateCscForm48PdfBlob(
+        customDocuments,
+        state.pdfLayout,
+        state.paperSize,
+      )
+      const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
+        dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
+      )
+      const fileName =
+        customDocuments.length === 1
+          ? buildDtrPdfFileName(
+              activeRecord.employeeName,
+              customDocuments[0].year,
+              customDocuments[0].month,
+            )
+          : buildDtrAllMonthsPdfFileName(activeRecord.employeeName)
+      triggerBlobDownload(url, fileName)
+      showToast({
+        title: 'Custom DTR PDF downloaded',
+        description: `Saved ${fileName} (${pdfSummary.pageCount} page(s) • ${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel}).`,
+        variant: 'success',
+      })
+    } catch (error) {
+      showToast({
+        title: 'PDF export failed',
+        description:
+          error instanceof Error ? error.message : 'Unable to generate PDF document.',
+        variant: 'error',
+      })
+    } finally {
+      setIsGeneratingPdf(false)
+    }
+  }
+
+  const handlePrint = useReactToPrint({
+    contentRef: printRef,
+    pageStyle: `@page { size: ${selectedPaperPreset.cssPageSize}; margin: 10mm; }`,
+    documentTitle: activeRecord
+      ? buildDtrAllMonthsPdfFileName(activeRecord.employeeName).replace(/\.pdf$/i, '')
+      : 'Custom_CSC_Form_48_DTR',
+  })
+
+  const amDepartureDisabled =
+    (activeRecord?.format ?? format) === 'simple' ||
+    (activeRecord?.format ?? format) === 'afternoon_only'
+  const pmArrivalDisabled =
+    (activeRecord?.format ?? format) === 'simple' ||
+    (activeRecord?.format ?? format) === 'morning_only'
+  const pmDepartureDisabled = (activeRecord?.format ?? format) === 'morning_only'
+  const amArrivalDisabled = (activeRecord?.format ?? format) === 'afternoon_only'
+
+  return (
+    <PageLayout>
+      <div className="no-print space-y-6">
+        <PageHeader
+          title="Create Custom DTR"
+          description="Manually build a Daily Time Record for any custom date range without importing an Excel file."
+          actions={
+            <>
+              {state.customDtrRecords.length > 0 ? (
+                <Button variant="outline" size="sm" onClick={handleStartNewDraft}>
+                  <Plus className="h-3.5 w-3.5" aria-hidden={true} />
+                  New Custom DTR
+                </Button>
+              ) : null}
+              {customDocuments.length > 0 ? (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handlePreviewPdf}
+                    disabled={isGeneratingPdf && !isPdfPreviewOpen}
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden={true} />
+                    Preview PDF
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handlePrint()}
+                    disabled={isGeneratingPdf}
+                  >
+                    <Printer className="h-3.5 w-3.5" aria-hidden={true} />
+                    Print DTR
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void handleDownloadPdf()}
+                    disabled={isGeneratingPdf}
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden={true} />
+                    {isGeneratingPdf ? 'Generating...' : 'Download PDF'}
+                  </Button>
+                </>
+              ) : null}
+            </>
+          }
+        />
+
+        {state.customDtrRecords.length > 1 ? (
+          <FilterPanel title="Saved Custom DTR Records (In-Memory)">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {state.customDtrRecords.map((rec) => (
+                  <Button
+                    key={rec.id}
+                    size="sm"
+                    variant={rec.id === activeRecord?.id ? 'primary' : 'outline'}
+                    onClick={() => {
+                      dispatch({ type: 'SELECT_CUSTOM_DTR_RECORD', payload: rec.id })
+                      loadDraftIntoForm(rec)
+                    }}
+                  >
+                    {rec.employeeName} ({rec.startDate} → {rec.endDate})
+                  </Button>
+                ))}
+              </div>
+              {activeRecord ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-red-700 hover:bg-red-50 hover:text-red-800"
+                  onClick={() => {
+                    dispatch({ type: 'REMOVE_CUSTOM_DTR_RECORD', payload: activeRecord.id })
+                    showToast({
+                      title: 'Custom DTR deleted',
+                      description: `Removed "${activeRecord.employeeName}" from session memory.`,
+                      variant: 'info',
+                    })
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
+                  Delete Current
+                </Button>
+              ) : null}
+            </div>
+          </FilterPanel>
+        ) : null}
+
+        {formErrors.length > 0 ? (
+          <ErrorState
+            title="Invalid custom DTR configuration"
+            message="Fix the highlighted date or employee fields before generating attendance rows."
+            details={formErrors}
+          />
+        ) : null}
+
+        {/* 1. Custom DTR Configuration */}
+        <FilterPanel
+          title="Custom Date Range &amp; Employee Setup"
+          description="Select an employee or enter a name, pick the start and end dates, and choose the DTR attendance format."
+        >
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="custom-employee-name"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Employee Name *
+                </label>
+                <input
+                  id="custom-employee-name"
+                  type="text"
+                  placeholder="e.g., Dela Cruz, Juan M."
+                  value={employeeName}
+                  onChange={(e) => {
+                    const nextName = e.target.value
+                    setEmployeeName(nextName)
+                    setLinkedEmployeeId(undefined)
+                    setFormErrors([])
+                    if (activeRecord) {
+                      dispatch({
+                        type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                        payload: {
+                          recordId: activeRecord.id,
+                          updates: { employeeName: nextName, linkedEmployeeId: undefined },
+                        },
+                      })
+                    }
+                  }}
+                  className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="custom-employee-code"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Employee ID / Code (Optional)
+                </label>
+                <input
+                  id="custom-employee-code"
+                  type="text"
+                  placeholder="e.g., INTERN-01"
+                  value={employeeCode}
+                  onChange={(e) => {
+                    const nextCode = e.target.value
+                    setEmployeeCode(nextCode)
+                    if (activeRecord) {
+                      dispatch({
+                        type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                        payload: {
+                          recordId: activeRecord.id,
+                          updates: { employeeCode: nextCode },
+                        },
+                      })
+                    }
+                  }}
+                  className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              {state.employees.length > 0 ? (
+                <div>
+                  <label
+                    htmlFor="custom-imported-employee"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Load Imported Employee (Optional)
+                  </label>
+                  <select
+                    id="custom-imported-employee"
+                    value={linkedEmployeeId ?? ''}
+                    onChange={(e) => {
+                      const emp = state.employees.find((item) => item.id === e.target.value)
+                      if (!emp) {
+                        setLinkedEmployeeId(undefined)
+                        return
+                      }
+                      setEmployeeName(emp.name)
+                      setEmployeeCode(emp.code)
+                      setLinkedEmployeeId(emp.id)
+                      setFormErrors([])
+                      if (activeRecord) {
+                        dispatch({
+                          type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                          payload: {
+                            recordId: activeRecord.id,
+                            updates: {
+                              employeeName: emp.name,
+                              employeeCode: emp.code,
+                              linkedEmployeeId: emp.id,
+                            },
+                          },
+                        })
+                      }
+                    }}
+                    className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="">— Enter manually —</option>
+                    {state.employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} ({emp.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Start & End Date Pickers with synchronized Month & Year */}
+            <div className="grid gap-4 border-t border-slate-200 pt-3.5 lg:grid-cols-2">
+              <div className="rounded border border-slate-200 bg-slate-50/60 p-3">
+                <p className="mb-2 text-xs font-semibold text-slate-800">Start Date Configuration</p>
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="custom-start-date"
+                      className="block text-[11px] font-medium text-slate-600"
+                    >
+                      Start Date
+                    </label>
+                    <input
+                      id="custom-start-date"
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => syncStartDatePicker(e.target.value)}
+                      className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="custom-start-month"
+                      className="block text-[11px] font-medium text-slate-600"
+                    >
+                      Start Month
+                    </label>
+                    <select
+                      id="custom-start-month"
+                      value={startMonth}
+                      onChange={(e) => syncStartMonthOrYear(startYear, Number(e.target.value))}
+                      className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    >
+                      {MONTH_OPTIONS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="custom-start-year"
+                      className="block text-[11px] font-medium text-slate-600"
+                    >
+                      Year
+                    </label>
+                    <input
+                      id="custom-start-year"
+                      type="number"
+                      min={1900}
+                      max={2199}
+                      value={startYear}
+                      onChange={(e) => syncStartMonthOrYear(Number(e.target.value), startMonth)}
+                      className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded border border-slate-200 bg-slate-50/60 p-3">
+                <p className="mb-2 text-xs font-semibold text-slate-800">End Date Configuration</p>
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="custom-end-date"
+                      className="block text-[11px] font-medium text-slate-600"
+                    >
+                      End Date
+                    </label>
+                    <input
+                      id="custom-end-date"
+                      type="date"
+                      value={endDate}
+                      onChange={(e) => syncEndDatePicker(e.target.value)}
+                      className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="custom-end-month"
+                      className="block text-[11px] font-medium text-slate-600"
+                    >
+                      End Month
+                    </label>
+                    <select
+                      id="custom-end-month"
+                      value={endMonth}
+                      onChange={(e) => syncEndMonthOrYear(endYear, Number(e.target.value))}
+                      className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    >
+                      {MONTH_OPTIONS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="custom-end-year"
+                      className="block text-[11px] font-medium text-slate-600"
+                    >
+                      Year
+                    </label>
+                    <input
+                      id="custom-end-year"
+                      type="number"
+                      min={1900}
+                      max={2199}
+                      value={endYear}
+                      onChange={(e) => syncEndMonthOrYear(Number(e.target.value), endMonth)}
+                      className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Format, Lunch Deduction & Generate Action */}
+            <div className="grid gap-3 border-t border-slate-200 pt-3.5 lg:grid-cols-12 lg:items-end">
+              <div className="lg:col-span-4">
+                <label
+                  htmlFor="custom-dtr-format"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Attendance Format
+                </label>
+                <select
+                  id="custom-dtr-format"
+                  value={format}
+                  onChange={(e) => {
+                    const nextFormat = e.target.value as DtrDisplayFormat
+                    setFormat(nextFormat)
+                    if (activeRecord) {
+                      dispatch({
+                        type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                        payload: {
+                          recordId: activeRecord.id,
+                          updates: { format: nextFormat },
+                        },
+                      })
+                    }
+                  }}
+                  className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  {Object.entries(DTR_FORMAT_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="lg:col-span-5">
+                {format === 'simple' ? (
+                  <div className="flex flex-wrap items-end gap-2.5">
+                    <label className="inline-flex items-center gap-2 pb-2 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={lunchBreakEnabled}
+                        onChange={(e) => {
+                          const enabled = e.target.checked
+                          setLunchBreakEnabled(enabled)
+                          if (activeRecord) {
+                            dispatch({
+                              type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                              payload: {
+                                recordId: activeRecord.id,
+                                updates: { lunchBreakEnabled: enabled },
+                              },
+                            })
+                          }
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                      />
+                      <span>Deduct lunch break</span>
+                    </label>
+                    <div className="w-24">
+                      <label
+                        htmlFor="custom-lunch-start"
+                        className="block text-[11px] font-medium text-slate-600"
+                      >
+                        Lunch Out
+                      </label>
+                      <input
+                        id="custom-lunch-start"
+                        type="time"
+                        disabled={!lunchBreakEnabled}
+                        value={lunchStart}
+                        onChange={(e) => {
+                          setLunchStart(e.target.value)
+                          if (activeRecord) {
+                            dispatch({
+                              type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                              payload: {
+                                recordId: activeRecord.id,
+                                updates: { lunchStart: e.target.value },
+                              },
+                            })
+                          }
+                        }}
+                        className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                      />
+                    </div>
+                    <div className="w-24">
+                      <label
+                        htmlFor="custom-lunch-end"
+                        className="block text-[11px] font-medium text-slate-600"
+                      >
+                        Lunch In
+                      </label>
+                      <input
+                        id="custom-lunch-end"
+                        type="time"
+                        disabled={!lunchBreakEnabled}
+                        value={lunchEnd}
+                        onChange={(e) => {
+                          setLunchEnd(e.target.value)
+                          if (activeRecord) {
+                            dispatch({
+                              type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                              payload: {
+                                recordId: activeRecord.id,
+                                updates: { lunchEnd: e.target.value },
+                              },
+                            })
+                          }
+                        }}
+                        className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <p className="pb-2 text-xs text-slate-500">
+                    {format === 'full_day'
+                      ? 'Morning (AM Arrival–Departure) and Afternoon (PM Arrival–Departure) durations are summed automatically.'
+                      : 'Only the selected shift slots are editable and included in worked hours.'}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex justify-end lg:col-span-3">
+                <Button
+                  variant="primary"
+                  onClick={handleGenerateRows}
+                  className="w-full lg:w-auto"
+                >
+                  <CalendarPlus className="h-4 w-4" aria-hidden={true} />
+                  {activeRecord ? 'Update / Generate Rows' : 'Generate Attendance Rows'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </FilterPanel>
+
+        {!activeRecord || activeRecord.rows.length === 0 ? (
+          <EmptyState
+            icon={CalendarDays}
+            badge={<Badge variant="neutral">No Custom Rows Yet</Badge>}
+            title="Configure a date range to generate attendance rows"
+            description="Enter the employee name, choose Start Date and End Date, and click Generate Attendance Rows to begin entering daily times."
+          />
+        ) : (
+          <>
+            {/* 2. Summary Statistics */}
+            {summary ? (
+              <section aria-label="Custom DTR summary" className="space-y-3">
+                <SectionHeader
+                  title="Custom DTR Summary"
+                  description={`${activeRecord.employeeName} • ${activeRecord.startDate} to ${activeRecord.endDate}`}
+                />
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  <StatCard
+                    label="Date Range"
+                    value={`${summary.monthsCount} ${summary.monthsCount === 1 ? 'month' : 'months'}`}
+                    meta={`${activeRecord.startDate} → ${activeRecord.endDate}`}
+                    icon={CalendarDays}
+                  />
+                  <StatCard
+                    label="Generated Days"
+                    value={summary.calendarDays}
+                    meta="Includes weekends"
+                    icon={FileText}
+                  />
+                  <StatCard
+                    label="Completed Days"
+                    value={summary.completeDays}
+                    tone="success"
+                    icon={CheckCircle2}
+                  />
+                  <StatCard
+                    label="Incomplete / Flagged"
+                    value={summary.incompleteOrFlaggedDays}
+                    tone={summary.incompleteOrFlaggedDays > 0 ? 'warning' : 'default'}
+                    icon={AlertTriangle}
+                  />
+                  <StatCard
+                    label="Total Worked Hours"
+                    value={`${summary.totalWorkedHours.toFixed(2)} hrs`}
+                    icon={Clock}
+                  />
+                </div>
+              </section>
+            ) : null}
+
+            {/* 3. Editable Attendance Table */}
+            <ContentCard>
+              <CardHeader className="pb-3">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <CardTitle>
+                      Editable Attendance Schedule ({filteredRows.length} day(s))
+                    </CardTitle>
+                    <CardDescription>
+                      Leave unlogged days or weekends blank. Worked hours and validation statuses
+                      update automatically as you edit.
+                    </CardDescription>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={onlyLoggedOrFlagged}
+                        onChange={(e) => setOnlyLoggedOrFlagged(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-slate-300 accent-slate-900"
+                      />
+                      <span>Hide blank days</span>
+                    </label>
+                    {monthsInRecord.length > 1 ? (
+                      <div className="flex flex-wrap gap-1">
+                        <Button
+                          size="sm"
+                          variant={monthFilter === 'ALL' ? 'primary' : 'outline'}
+                          onClick={() => setMonthFilter('ALL')}
+                        >
+                          All ({activeRecord.rows.length})
+                        </Button>
+                        {monthsInRecord.map((m) => (
+                          <Button
+                            key={m.key}
+                            size="sm"
+                            variant={monthFilter === m.key ? 'primary' : 'outline'}
+                            onClick={() => setMonthFilter(m.key)}
+                          >
+                            {m.label}
+                          </Button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </CardHeader>
+
+              <CardContent className="p-0">
+                <DataTable
+                  ariaLabel="Custom attendance schedule table"
+                  maxHeightClassName="max-h-[34rem]"
+                >
+                  <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                    <tr>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        Date
+                      </th>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        Day
+                      </th>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        {activeRecord.format === 'simple' ? 'Time In (AM Arrival)' : 'AM Arrival'}
+                      </th>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        AM Departure
+                      </th>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        PM Arrival
+                      </th>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        {activeRecord.format === 'simple'
+                          ? 'Time Out (PM Departure)'
+                          : 'PM Departure'}
+                      </th>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        Worked Hours
+                      </th>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        Remarks
+                      </th>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        Status
+                      </th>
+                      <th scope="col" className="border-b border-slate-200 px-3 py-2.5 font-semibold">
+                        Clear
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white">
+                    {filteredRows.map((row) => {
+                      const hasContent = Boolean(
+                        row.amArrival ||
+                          row.amDeparture ||
+                          row.pmArrival ||
+                          row.pmDeparture ||
+                          row.remarks,
+                      )
+                      return (
+                        <tr
+                          key={row.date}
+                          className={
+                            row.status === 'invalid' || row.status === 'incomplete'
+                              ? 'bg-amber-50/50'
+                              : row.isWeekend
+                                ? 'bg-slate-50/70'
+                                : 'hover:bg-slate-50/70'
+                          }
+                        >
+                          <td className="tabular-nums px-3 py-2 font-medium text-slate-900 whitespace-nowrap">
+                            {row.date}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span className="text-slate-800">{row.weekday}</span>
+                            {row.isWeekend ? (
+                              <span className="ml-1.5 rounded bg-slate-200/80 px-1 py-0.5 text-[10px] text-slate-600">
+                                Weekend
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="time"
+                              aria-label={`${row.date} AM Arrival`}
+                              disabled={amArrivalDisabled}
+                              value={row.amArrival}
+                              onChange={(e) =>
+                                dispatch({
+                                  type: 'UPDATE_CUSTOM_DTR_ROW',
+                                  payload: {
+                                    recordId: activeRecord.id,
+                                    date: row.date,
+                                    updates: { amArrival: e.target.value },
+                                  },
+                                })
+                              }
+                              className="w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="time"
+                              aria-label={`${row.date} AM Departure`}
+                              disabled={amDepartureDisabled}
+                              value={amDepartureDisabled ? '' : row.amDeparture}
+                              onChange={(e) =>
+                                dispatch({
+                                  type: 'UPDATE_CUSTOM_DTR_ROW',
+                                  payload: {
+                                    recordId: activeRecord.id,
+                                    date: row.date,
+                                    updates: { amDeparture: e.target.value },
+                                  },
+                                })
+                              }
+                              className="w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="time"
+                              aria-label={`${row.date} PM Arrival`}
+                              disabled={pmArrivalDisabled}
+                              value={pmArrivalDisabled ? '' : row.pmArrival}
+                              onChange={(e) =>
+                                dispatch({
+                                  type: 'UPDATE_CUSTOM_DTR_ROW',
+                                  payload: {
+                                    recordId: activeRecord.id,
+                                    date: row.date,
+                                    updates: { pmArrival: e.target.value },
+                                  },
+                                })
+                              }
+                              className="w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                            />
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="time"
+                              aria-label={`${row.date} PM Departure`}
+                              disabled={pmDepartureDisabled}
+                              value={pmDepartureDisabled ? '' : row.pmDeparture}
+                              onChange={(e) =>
+                                dispatch({
+                                  type: 'UPDATE_CUSTOM_DTR_ROW',
+                                  payload: {
+                                    recordId: activeRecord.id,
+                                    date: row.date,
+                                    updates: { pmDeparture: e.target.value },
+                                  },
+                                })
+                              }
+                              className="w-28 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
+                            />
+                          </td>
+                          <td className="tabular-nums px-3 py-2 font-medium text-slate-900 whitespace-nowrap">
+                            {row.workedHours !== null ? row.workedHours.toFixed(2) : '—'}
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <input
+                              type="text"
+                              aria-label={`${row.date} Remarks`}
+                              placeholder="Remarks"
+                              value={row.remarks}
+                              onChange={(e) =>
+                                dispatch({
+                                  type: 'UPDATE_CUSTOM_DTR_ROW',
+                                  payload: {
+                                    recordId: activeRecord.id,
+                                    date: row.date,
+                                    updates: { remarks: e.target.value },
+                                  },
+                                })
+                              }
+                              className="w-36 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900"
+                            />
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex flex-col gap-1">
+                              <StatusBadge
+                                status={row.status}
+                                label={getRowStatusLabel(row.status)}
+                                showIcon={row.status === 'incomplete' || row.status === 'invalid'}
+                              />
+                              {row.issues.length > 0 ? (
+                                <span className="max-w-44 text-[10px] leading-snug text-amber-800">
+                                  {row.issues.join(' ')}
+                                </span>
+                              ) : null}
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5 whitespace-nowrap">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={!hasContent}
+                              aria-label={`Clear ${row.date}`}
+                              onClick={() =>
+                                dispatch({
+                                  type: 'CLEAR_CUSTOM_DTR_ROW',
+                                  payload: { recordId: activeRecord.id, date: row.date },
+                                })
+                              }
+                            >
+                              <Eraser className="h-3.5 w-3.5" aria-hidden={true} />
+                            </Button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </DataTable>
+              </CardContent>
+            </ContentCard>
+
+            {/* 4. Output Layout Controls & Printable Preview */}
+            {customDocuments.length > 0 ? (
+              <FilterPanel
+                title="CSC Form No. 48 Output Options"
+                description="Choose how your monthly custom DTR sheets are arranged for print and PDF export."
+                actions={
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button variant="outline" size="sm" onClick={handlePreviewPdf}>
+                      <Eye className="h-3.5 w-3.5" aria-hidden={true} />
+                      Preview PDF
+                    </Button>
+                    <Button variant="primary" size="sm" onClick={() => void handleDownloadPdf()}>
+                      <Download className="h-3.5 w-3.5" aria-hidden={true} />
+                      Download PDF
+                    </Button>
+                  </div>
+                }
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs">
+                    <span className="mb-1.5 block font-medium text-slate-700">PDF Layout</span>
+                    <select
+                      value={state.pdfLayout}
+                      onChange={(e) => {
+                        const nextLayout = e.target.value as DtrPdfLayout
+                        dispatch({ type: 'SET_PDF_LAYOUT', payload: nextLayout })
+                        if (isPdfPreviewOpen) {
+                          void renderPreviewBlob(customDocuments, nextLayout, state.paperSize)
+                        }
+                      }}
+                      className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                    >
+                      {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block text-xs">
+                    <span className="mb-1.5 block font-medium text-slate-700">Paper Size</span>
+                    <select
+                      value={state.paperSize}
+                      onChange={(e) => {
+                        const nextPaper = e.target.value as DtrPaperSize
+                        dispatch({ type: 'SET_PAPER_SIZE', payload: nextPaper })
+                        if (isPdfPreviewOpen) {
+                          void renderPreviewBlob(customDocuments, state.pdfLayout, nextPaper)
+                        }
+                      }}
+                      className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                    >
+                      {Object.values(DTR_PAPER_SIZE_PRESETS).map((paper) => (
+                        <option key={paper.id} value={paper.id}>
+                          {paper.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </FilterPanel>
+            ) : null}
+          </>
+        )}
+
+        <dialog
+          ref={pdfPreviewDialogRef}
+          aria-label="Custom DTR PDF Preview"
+          {...({ closedby: 'any' } as Record<string, string>)}
+          onClose={closePdfPreview}
+          className="no-print m-auto h-[min(90vh,900px)] max-h-[90vh] w-[min(64rem,calc(100vw-2rem))] max-w-none rounded border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
+        >
+          <div className="flex h-full flex-col">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Custom DTR — CSC Form No. 48 PDF Preview
+                </h2>
+                <p className="text-xs text-slate-600">
+                  {activeRecord?.employeeName} — {customDocuments.length} month(s) ·{' '}
+                  {pdfSummary.pageCount} {pdfSummary.pageCount === 1 ? 'page' : 'pages'} (
+                  {selectedPaperPreset.shortLabel} · {selectedLayoutPreset.shortLabel})
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Preview PDF layout"
+                  value={state.pdfLayout}
+                  onChange={(e) => {
+                    const nextLayout = e.target.value as DtrPdfLayout
+                    dispatch({ type: 'SET_PDF_LAYOUT', payload: nextLayout })
+                    if (isPdfPreviewOpen) {
+                      void renderPreviewBlob(customDocuments, nextLayout, state.paperSize)
+                    }
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                >
+                  {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Preview paper size"
+                  value={state.paperSize}
+                  onChange={(e) => {
+                    const nextPaper = e.target.value as DtrPaperSize
+                    dispatch({ type: 'SET_PAPER_SIZE', payload: nextPaper })
+                    if (isPdfPreviewOpen) {
+                      void renderPreviewBlob(customDocuments, state.pdfLayout, nextPaper)
+                    }
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                >
+                  {Object.values(DTR_PAPER_SIZE_PRESETS).map((paper) => (
+                    <option key={paper.id} value={paper.id}>
+                      {paper.label}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={isGeneratingPdf || !pdfPreviewUrl}
+                  onClick={() => void handleDownloadPdf()}
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden={true} />
+                  Download PDF
+                </Button>
+                <button
+                  type="button"
+                  onClick={closePdfPreview}
+                  autoFocus
+                  aria-label="Close PDF preview"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                >
+                  <X className="h-4 w-4" aria-hidden={true} />
+                </button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 bg-slate-100 p-3">
+              {isGeneratingPdf && !pdfPreviewUrl ? (
+                <div className="flex h-full items-center justify-center text-sm text-slate-600">
+                  Generating {selectedLayoutPreset.shortLabel} PDF preview…
+                </div>
+              ) : pdfPreviewUrl ? (
+                <iframe
+                  key={pdfPreviewUrl}
+                  title="Custom CSC Form No. 48 PDF Preview"
+                  src={pdfPreviewUrl}
+                  className="h-full w-full rounded border border-slate-200 bg-white"
+                />
+              ) : null}
+            </div>
+          </div>
+        </dialog>
+      </div>
+
+      {/* 5. Generated CSC Form No. 48 Monthly Sheets */}
+      {customDocuments.length > 0 ? (
+        <section aria-label="Generated custom DTR sheets" className="space-y-3">
+          <div className="no-print">
+            <SectionHeader
+              title="Generated CSC Form No. 48 Sheets"
+              description={`Organized by month (${customDocuments.map((d) => d.monthLabel).join(', ')}).`}
+              actions={
+                <Badge variant="neutral">
+                  {selectedPaperPreset.shortLabel} • {selectedLayoutPreset.shortLabel}
+                </Badge>
+              }
+            />
+          </div>
+
+          <div className="overflow-x-auto rounded border border-slate-200 bg-slate-100/70 p-4 sm:p-6 print:overflow-visible print:border-0 print:bg-transparent print:p-0">
+            {state.pdfLayout === 'side_by_side' ? (
+              <div ref={printRef} className="space-y-6 print:space-y-0">
+                {sideBySidePages.map((pair, pageIndex) => (
+                  <div
+                    key={`custom-pair-${pageIndex}-${pair.map((d) => `${d.year}-${d.month}`).join('-')}`}
+                    className="csc-form-48-sheet mx-auto w-full max-w-[820px] rounded-sm border border-slate-300 bg-white p-4 shadow-sm print:w-full print:max-w-none print:rounded-none print:border-0 print:px-0.5 print:py-0 print:shadow-none"
+                  >
+                    <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-1 text-[11px] text-slate-500 print:hidden">
+                      <span>
+                        Page {pageIndex + 1} of {sideBySidePages.length} (
+                        {selectedPaperPreset.shortLabel} Portrait · 1 × 2)
+                      </span>
+                      <span>
+                        {pair.map((d) => d.monthLabel).join('  |  ')}
+                        {pair.length === 1 ? '  |  Blank' : ''}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 print:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] print:gap-3">
+                      <div className="min-w-0">
+                        <CscForm48Sheet document={pair[0]} variant="side_by_side" />
+                      </div>
+                      <div className="min-w-0">
+                        {pair[1] ? (
+                          <CscForm48Sheet document={pair[1]} variant="side_by_side" />
+                        ) : (
+                          <div className="hidden h-full min-h-[200px] rounded border border-dashed border-slate-200 bg-slate-50/50 md:flex md:items-center md:justify-center md:text-xs md:text-slate-400 print:hidden">
+                            Unused right-hand slot (blank on print/PDF)
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div ref={printRef} className="space-y-6 print:space-y-0">
+                {customDocuments.map((doc) => (
+                  <CscForm48Sheet
+                    key={`custom-single-${doc.year}-${doc.month}`}
+                    document={doc}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      ) : null}
+    </PageLayout>
+  )
+}

@@ -29,6 +29,8 @@ export function Sidebar({ onRequestClearSession, onNavigate }: SidebarProps) {
         const total = logged + state.attendanceRecords.length
         return total > 0 ? total : null
       }
+      case '/custom-dtr':
+        return state.customDtrRecords.length > 0 ? state.customDtrRecords.length : null
       default:
         return null
     }

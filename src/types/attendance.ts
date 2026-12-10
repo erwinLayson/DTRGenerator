@@ -281,6 +281,42 @@ export type DtrPdfLayout = 'single' | 'side_by_side'
 
 export type DtrPaperSize = 'a4' | 'short' | 'long'
 
+export type CustomDtrRowStatus = 'empty' | 'complete' | 'incomplete' | 'invalid'
+
+export interface CustomDtrDayEntry {
+  date: string // ISO YYYY-MM-DD
+  year: number
+  month: number
+  day: number
+  weekday: string
+  isWeekend: boolean
+  amArrival: string
+  amDeparture: string
+  pmArrival: string
+  pmDeparture: string
+  remarks: string
+  workedHours: number | null
+  status: CustomDtrRowStatus
+  issues: string[]
+}
+
+export interface CustomDtrRecord {
+  id: string
+  linkedEmployeeId?: string
+  employeeName: string
+  employeeCode?: string
+  department?: string
+  startDate: string
+  endDate: string
+  format: DtrDisplayFormat
+  lunchBreakEnabled: boolean
+  lunchStart: string
+  lunchEnd: string
+  rows: CustomDtrDayEntry[]
+  createdAt: number
+  updatedAt: number
+}
+
 export interface AppState {
   workbooks: UploadedWorkbook[]
   activeWorkbookId: string | null
@@ -290,6 +326,8 @@ export interface AppState {
   selectedEmployeeId: string | null
   sourceAttendanceRecords: AttendanceSourceRecord[]
   attendanceRecords: AttendanceDayRecord[]
+  customDtrRecords: CustomDtrRecord[]
+  activeCustomDtrId: string | null
   transformationConfig: AttendanceTransformationConfig
   pdfLayout: DtrPdfLayout
   paperSize: DtrPaperSize

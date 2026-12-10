@@ -41,6 +41,7 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
       state.sourceAttendanceRecords.length > 0 ||
       state.employees.length > 0 ||
       state.attendanceRecords.length > 0 ||
+      state.customDtrRecords.length > 0 ||
       state.importIssues.length > 0,
     [
       state.workbooks.length,
@@ -48,6 +49,7 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
       state.sourceAttendanceRecords.length,
       state.employees.length,
       state.attendanceRecords.length,
+      state.customDtrRecords.length,
       state.importIssues.length,
     ],
   )
