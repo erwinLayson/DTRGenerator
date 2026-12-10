@@ -5,16 +5,19 @@ import {
   formatDtrWorkedHours,
   getDtrColumnGroups,
   getDtrExpectedHoursText,
-  getPopulatedDtrRows,
 } from './cscForm48.ts'
 
 interface CscForm48SheetProps {
   document: CscForm48Document
   highlightUnresolved?: boolean
+  variant?: 'single' | 'side_by_side'
 }
 
 export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
-  function CscForm48Sheet({ document: doc, highlightUnresolved = true }, ref) {
+  function CscForm48Sheet(
+    { document: doc, highlightUnresolved = true, variant = 'single' },
+    ref,
+  ) {
     const columnGroups = getDtrColumnGroups(doc.format)
     const timeColumns = columnGroups.flatMap((group) => group.columns)
     const regularScheduleText = getDtrExpectedHoursText(
@@ -22,13 +25,17 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
       doc.schedule,
       doc.transformationConfig,
     )
-    const populatedRows = getPopulatedDtrRows(doc.rows)
-    const inferredCount = populatedRows.filter((row) => row.inferredSlots?.length).length
+    const inferredCount = doc.rows.filter((row) => row.inferredSlots?.length).length
+    const isCompact = variant === 'side_by_side'
 
     return (
       <div
         ref={ref}
-        className="csc-form-48-sheet mx-auto w-full max-w-[780px] rounded-sm border border-slate-300 bg-white p-6 text-slate-950 shadow-sm print:max-w-none print:rounded-none print:border-0 print:p-4 print:shadow-none"
+        className={
+          isCompact
+            ? 'w-full bg-white text-slate-950'
+            : 'csc-form-48-sheet mx-auto w-full max-w-[780px] rounded-sm border border-slate-300 bg-white p-6 text-slate-950 shadow-sm print:max-w-none print:rounded-none print:border-0 print:p-4 print:shadow-none'
+        }
       >
         {/* Form Identifier */}
         <div className="text-[11px] italic text-slate-700">Civil Service Form No. 48</div>
@@ -66,7 +73,7 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
             <div className="flex items-baseline gap-1.5">
               <span className="italic text-slate-700">Official hours for arrival and departure</span>
             </div>
-            <div className="flex items-baseline gap-3">
+            <div className="grid  items-baseline gap-3">
               <span className="whitespace-nowrap text-[11px]">
                 Regular days:{' '}
                 <span className="border-b border-slate-700 px-1 font-medium tabular-nums">
@@ -81,7 +88,13 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
         </div>
 
         {/* Populated Attendance Rows */}
-        <table className="mt-3 w-full border-collapse border border-slate-900 text-center text-[11px] tabular-nums">
+        <table
+          className={
+            isCompact
+              ? 'mt-2 w-full border-collapse border border-slate-900 text-center text-[9.5px] tabular-nums'
+              : 'mt-3 w-full border-collapse border border-slate-900 text-center text-[11px] tabular-nums'
+          }
+        >
           <thead>
             <tr className="bg-slate-50 print:bg-transparent">
               <th
@@ -131,13 +144,14 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
           </thead>
 
           <tbody>
-            {populatedRows.map((row) => {
+            {doc.rows.map((row) => {
               const rowHighlight =
                 highlightUnresolved && row.needsReview
                   ? 'bg-amber-50/80 print:bg-transparent'
                   : row.isWeekend
                     ? 'bg-slate-50/60 print:bg-transparent'
                     : ''
+              const cellPy = isCompact ? 'py-[1.5px]' : 'py-[2px]'
 
               return (
                 <tr
@@ -145,7 +159,10 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
                   className={rowHighlight}
                   title={row.warningMessage}
                 >
-                  <td className="border border-slate-900 px-1 py-[3px] font-medium">
+                  <td
+                    className={`border border-slate-900 px-1 ${cellPy} font-medium ${row.isValidDayOfMonth ? '' : 'text-slate-400 print:text-slate-500'
+                      }`}
+                  >
                     {row.day}
                   </td>
                   {timeColumns.map((column) => {
@@ -157,24 +174,24 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
                     return (
                       <td
                         key={column.key}
-                        className="border border-slate-900 px-1 py-[3px]"
+                        className={`border border-slate-900 px-1 ${cellPy}`}
                       >
                         {row[column.key]}
                         {isInferred ? '*' : ''}
                       </td>
                     )
                   })}
-                  <td className="border border-slate-900 px-1 py-[3px]">
+                  <td className={`border border-slate-900 px-1 ${cellPy}`}>
                     {row.undertimeHours !== null && row.totalUndertimeMinutes > 0
                       ? row.undertimeHours
                       : ''}
                   </td>
-                  <td className="border border-slate-900 px-1 py-[3px]">
+                  <td className={`border border-slate-900 px-1 ${cellPy}`}>
                     {row.undertimeMinutes !== null && row.totalUndertimeMinutes > 0
                       ? row.undertimeMinutes
                       : ''}
                   </td>
-                  <td className="border border-slate-900 px-1 py-[3px]">
+                  <td className={`border border-slate-900 px-1 ${cellPy}`}>
                     {formatDtrWorkedHours(row.workedHours)}
                   </td>
                 </tr>
@@ -219,22 +236,24 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
         </p>
 
         {/* Employee Signature */}
-        <div className="mt-5 flex justify-end">
-          <div className="w-60 text-center">
+        <div className={isCompact ? 'mt-3 flex justify-end' : 'mt-5 flex justify-end'}>
+          <div className={isCompact ? 'w-44 text-center' : 'w-60 text-center'}>
             <div className="border-b border-slate-900 pb-0.5 text-[11px] font-medium">
               &nbsp;
             </div>
-            <div className="mt-0.5 text-[10px] text-slate-600">Employee Signature</div>
           </div>
         </div>
 
-        {/* Verification & In-Charge Signatory */}
-        <div className="mt-3 border-t border-slate-400 pt-2">
-          <div className="text-[10.5px] italic text-slate-700">
-            VERIFIED as to the prescribed office hours:
-          </div>
-          <div className="mt-5 flex justify-end">
-            <div className="w-60 text-center">
+        {/* In-Charge Signatory */}
+        <div
+          className={
+            isCompact
+              ? 'mt-2 border-t border-slate-400 pt-1.5'
+              : 'mt-3 border-t border-slate-400 pt-2'
+          }
+        >
+          <div className={isCompact ? 'mt-3 flex justify-end' : 'mt-5 flex justify-end'}>
+            <div className={isCompact ? 'w-44 text-center' : 'w-60 text-center'}>
               <div className="border-b border-slate-900 pb-0.5 text-xs font-semibold uppercase">
                 {doc.inChargeName || '\u00A0'}
               </div>

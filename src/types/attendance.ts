@@ -277,6 +277,8 @@ export interface SessionMeta {
   lastError: string | null
 }
 
+export type DtrPdfLayout = 'single' | 'side_by_side'
+
 export interface AppState {
   workbooks: UploadedWorkbook[]
   activeWorkbookId: string | null
@@ -287,6 +289,7 @@ export interface AppState {
   sourceAttendanceRecords: AttendanceSourceRecord[]
   attendanceRecords: AttendanceDayRecord[]
   transformationConfig: AttendanceTransformationConfig
+  pdfLayout: DtrPdfLayout
   dtrPeriod: DtrPeriodSelection
   scheduleConfig: ScheduleConfig
   objectUrls: string[]

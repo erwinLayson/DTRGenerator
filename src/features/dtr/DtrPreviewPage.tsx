@@ -10,7 +10,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useReactToPrint } from 'react-to-print'
 import {
@@ -26,7 +26,10 @@ import {
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
-import type { AttendanceTransformationMode } from '../../types/index.ts'
+import type {
+  AttendanceTransformationMode,
+  DtrPdfLayout,
+} from '../../types/index.ts'
 import {
   extractAvailableMonths,
   formatMonthLabel,
@@ -35,7 +38,10 @@ import {
 import { DEFAULT_TRANSFORMATION_CONFIG } from '../../utils/scheduleValidation.ts'
 import {
   buildBatchDtrPdfFileName,
+  buildPdfLayoutPageSummary,
+  chunkDocumentsForPdfLayout,
   createTrackedPdfObjectUrl,
+  DTR_PDF_LAYOUT_PRESETS,
   generateCscForm48PdfBlob,
   triggerBlobDownload,
 } from '../export/index.ts'
@@ -47,6 +53,8 @@ import {
   buildDtrPdfFileName,
 } from './cscForm48.ts'
 
+type PdfPreviewScope = 'employee_all_months' | 'all_employees_month'
+
 export function DtrPreviewPage() {
   const { state, dispatch } = useAppState()
   const { showToast } = useToast()
@@ -55,6 +63,10 @@ export function DtrPreviewPage() {
 
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
+  const [isPdfPreviewOpen, setIsPdfPreviewOpen] = useState(false)
+  const [pdfPreviewScope, setPdfPreviewScope] = useState<PdfPreviewScope>('employee_all_months')
+  const pdfPreviewUrlRef = useRef<string | null>(null)
+  const previewRequestSeqRef = useRef(0)
   const lastLunchRef = useRef({
     lunchStart:
       state.transformationConfig.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
@@ -174,19 +186,63 @@ export function DtrPreviewPage() {
     state.scheduleConfig,
   ])
 
+  const allEmployeesDtrDocuments = useMemo(
+    () =>
+      state.employees.map((employee) =>
+        buildCscForm48Document({
+          employee,
+          year: state.dtrPeriod.year,
+          month: state.dtrPeriod.month,
+          sourceRecords: state.sourceAttendanceRecords,
+          transformationConfig: state.transformationConfig,
+          scheduleConfig: state.scheduleConfig,
+        }),
+      ),
+    [
+      state.employees,
+      state.dtrPeriod.year,
+      state.dtrPeriod.month,
+      state.sourceAttendanceRecords,
+      state.transformationConfig,
+      state.scheduleConfig,
+    ],
+  )
+
+  const activePreviewDocuments =
+    pdfPreviewScope === 'all_employees_month' && allEmployeesDtrDocuments.length > 0
+      ? allEmployeesDtrDocuments
+      : allMonthsDtrDocuments
+
+  const activePreviewSummary = useMemo(
+    () => buildPdfLayoutPageSummary(activePreviewDocuments, state.pdfLayout),
+    [activePreviewDocuments, state.pdfLayout],
+  )
+
+  const selectedLayoutPreset = DTR_PDF_LAYOUT_PRESETS[state.pdfLayout]
+
+  const sideBySideMonthPages = useMemo(
+    () => chunkDocumentsForPdfLayout(allMonthsDtrDocuments, 'side_by_side'),
+    [allMonthsDtrDocuments],
+  )
+
+  useEffect(() => {
+    pdfPreviewUrlRef.current = pdfPreviewUrl
+  }, [pdfPreviewUrl])
+
   useEffect(() => {
     const dialog = pdfPreviewDialogRef.current
     if (!dialog) return
 
-    if (pdfPreviewUrl && !dialog.open) {
+    if (isPdfPreviewOpen && !dialog.open) {
       dialog.showModal()
-    } else if (!pdfPreviewUrl && dialog.open) {
+    } else if (!isPdfPreviewOpen && dialog.open) {
       dialog.close()
     }
-  }, [pdfPreviewUrl])
+  }, [isPdfPreviewOpen])
 
   const handlePrint = useReactToPrint({
     contentRef: printRef,
+    pageStyle: '@page { size: A4 portrait; margin: 10mm; }',
     documentTitle: selectedEmployee
       ? buildDtrPdfFileName(
           selectedEmployee.name,
@@ -196,10 +252,61 @@ export function DtrPreviewPage() {
       : 'CSC_Form_48_DTR',
   })
 
-  const closePdfPreview = () => {
-    if (pdfPreviewUrl) {
-      dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrl })
+  const closePdfPreview = useCallback(() => {
+    setIsPdfPreviewOpen(false)
+    if (pdfPreviewUrlRef.current) {
+      dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrlRef.current })
+      pdfPreviewUrlRef.current = null
       setPdfPreviewUrl(null)
+    }
+  }, [dispatch])
+
+  const renderPreviewBlob = useCallback(
+    async (docs: typeof activePreviewDocuments, layout: DtrPdfLayout) => {
+      if (docs.length === 0) return
+      const requestSeq = ++previewRequestSeqRef.current
+      setIsGeneratingPdf(true)
+      try {
+        const blob = await generateCscForm48PdfBlob(docs, layout)
+        if (requestSeq !== previewRequestSeqRef.current) return
+        if (pdfPreviewUrlRef.current) {
+          dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrlRef.current })
+        }
+        const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
+          dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
+        )
+        pdfPreviewUrlRef.current = url
+        setPdfPreviewUrl(url)
+      } catch (error) {
+        if (requestSeq !== previewRequestSeqRef.current) return
+        showToast({
+          title: 'PDF preview failed',
+          description:
+            error instanceof Error ? error.message : 'Unable to render PDF preview.',
+          variant: 'error',
+        })
+      } finally {
+        if (requestSeq === previewRequestSeqRef.current) {
+          setIsGeneratingPdf(false)
+        }
+      }
+    },
+    [dispatch, showToast],
+  )
+
+  const handleLayoutChange = (nextLayout: DtrPdfLayout) => {
+    dispatch({ type: 'SET_PDF_LAYOUT', payload: nextLayout })
+    if (isPdfPreviewOpen) {
+      void renderPreviewBlob(activePreviewDocuments, nextLayout)
+    }
+  }
+
+  const handlePreviewScopeChange = (nextScope: PdfPreviewScope) => {
+    setPdfPreviewScope(nextScope)
+    const docs =
+      nextScope === 'all_employees_month' ? allEmployeesDtrDocuments : allMonthsDtrDocuments
+    if (isPdfPreviewOpen) {
+      void renderPreviewBlob(docs, state.pdfLayout)
     }
   }
 
@@ -207,15 +314,16 @@ export function DtrPreviewPage() {
     if (!selectedEmployee || allMonthsDtrDocuments.length === 0) return
     setIsGeneratingPdf(true)
     try {
-      const blob = await generateCscForm48PdfBlob(allMonthsDtrDocuments)
+      const blob = await generateCscForm48PdfBlob(allMonthsDtrDocuments, state.pdfLayout)
       const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
         dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
       )
       const fileName = buildDtrAllMonthsPdfFileName(selectedEmployee.name)
       triggerBlobDownload(url, fileName)
+      const pageSummary = buildPdfLayoutPageSummary(allMonthsDtrDocuments, state.pdfLayout)
       showToast({
         title: 'PDF downloaded',
-        description: `Saved ${fileName} (${allMonthsDtrDocuments.length} month(s))`,
+        description: `Saved ${fileName} (${allMonthsDtrDocuments.length} month(s), ${pageSummary.pageCount} page(s) in ${selectedLayoutPreset.shortLabel})`,
         variant: 'success',
       })
     } catch (error) {
@@ -230,53 +338,28 @@ export function DtrPreviewPage() {
     }
   }
 
-  const handlePreviewPdf = async () => {
-    if (!selectedEmployee || allMonthsDtrDocuments.length === 0) return
-    setIsGeneratingPdf(true)
-    try {
-      if (pdfPreviewUrl) {
-        dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrl })
-      }
-      const blob = await generateCscForm48PdfBlob(allMonthsDtrDocuments)
-      const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
-        dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
-      )
-      setPdfPreviewUrl(url)
-    } catch (error) {
-      showToast({
-        title: 'PDF preview failed',
-        description:
-          error instanceof Error ? error.message : 'Unable to render PDF preview.',
-        variant: 'error',
-      })
-    } finally {
-      setIsGeneratingPdf(false)
-    }
+  const handlePreviewPdf = (scope: PdfPreviewScope = 'employee_all_months') => {
+    const docs = scope === 'all_employees_month' ? allEmployeesDtrDocuments : allMonthsDtrDocuments
+    if (docs.length === 0) return
+    setPdfPreviewScope(scope)
+    setIsPdfPreviewOpen(true)
+    void renderPreviewBlob(docs, state.pdfLayout)
   }
 
   const handleBatchExportPdf = async () => {
-    if (state.employees.length === 0) return
+    if (allEmployeesDtrDocuments.length === 0) return
     setIsGeneratingPdf(true)
     try {
-      const docs = state.employees.map((employee) =>
-        buildCscForm48Document({
-          employee,
-          year: state.dtrPeriod.year,
-          month: state.dtrPeriod.month,
-          sourceRecords: state.sourceAttendanceRecords,
-          transformationConfig: state.transformationConfig,
-          scheduleConfig: state.scheduleConfig,
-        }),
-      )
-      const blob = await generateCscForm48PdfBlob(docs)
+      const blob = await generateCscForm48PdfBlob(allEmployeesDtrDocuments, state.pdfLayout)
       const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
         dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
       )
       const fileName = buildBatchDtrPdfFileName(state.dtrPeriod.year, state.dtrPeriod.month)
       triggerBlobDownload(url, fileName)
+      const pageSummary = buildPdfLayoutPageSummary(allEmployeesDtrDocuments, state.pdfLayout)
       showToast({
         title: 'Batch PDF downloaded',
-        description: `Exported ${docs.length} employee DTR(s) to ${fileName}.`,
+        description: `Exported ${allEmployeesDtrDocuments.length} employee DTR(s) across ${pageSummary.pageCount} page(s) (${selectedLayoutPreset.shortLabel}) to ${fileName}.`,
         variant: 'success',
       })
     } catch (error) {
@@ -332,12 +415,22 @@ export function DtrPreviewPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="outline"
-                onClick={() => void handlePreviewPdf()}
-                disabled={isGeneratingPdf}
+                onClick={() => handlePreviewPdf('employee_all_months')}
+                disabled={isGeneratingPdf && !isPdfPreviewOpen}
               >
                 <Eye className="h-4 w-4" aria-hidden={true} />
-                Preview All Records
+                Preview PDF
               </Button>
+              {state.employees.length > 1 && (
+                <Button
+                  variant="outline"
+                  onClick={() => handlePreviewPdf('all_employees_month')}
+                  disabled={isGeneratingPdf && !isPdfPreviewOpen}
+                >
+                  <Eye className="h-4 w-4" aria-hidden={true} />
+                  Preview All ({state.employees.length})
+                </Button>
+              )}
               <Button
                 variant="outline"
                 onClick={() => handlePrint()}
@@ -377,7 +470,7 @@ export function DtrPreviewPage() {
               include all months for the selected employee.
             </CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <label className="block text-sm">
               <span className="mb-1 block font-medium text-slate-700">Employee</span>
               <select
@@ -462,6 +555,25 @@ export function DtrPreviewPage() {
                   </option>
                 ))}
               </select>
+            </label>
+
+            <label className="block text-sm">
+              <span className="mb-1 block font-medium text-slate-700">PDF Layout</span>
+              <select
+                aria-label="PDF Layout"
+                value={state.pdfLayout}
+                onChange={(e) => handleLayoutChange(e.target.value as DtrPdfLayout)}
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              >
+                {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+              <span className="mt-1 block text-[11px] text-slate-500">
+                {selectedLayoutPreset.description}
+              </span>
             </label>
 
             <div className="flex flex-col justify-between gap-2">
@@ -613,41 +725,133 @@ export function DtrPreviewPage() {
           className="no-print m-auto h-[min(90vh,900px)] max-h-[90vh] w-[min(64rem,calc(100vw-2rem))] max-w-none rounded-md border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
         >
           <div className="flex h-full flex-col">
-            <div className="flex items-center justify-between gap-4 border-b border-slate-200 px-5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  All Records PDF Preview
+                  CSC Form No. 48 PDF Preview
                 </h2>
                 <p className="text-xs text-slate-600">
-                  {selectedEmployee?.name} — {allMonthsDtrDocuments.length} month(s)
+                  {pdfPreviewScope === 'all_employees_month'
+                    ? `All Employees (${allEmployeesDtrDocuments.length}) — ${dtrDocument.monthLabel}`
+                    : `${selectedEmployee?.name} — ${allMonthsDtrDocuments.length} month(s)`}{' '}
+                  · {activePreviewSummary.pageCount}{' '}
+                  {activePreviewSummary.pageCount === 1 ? 'page' : 'pages'} (
+                  {selectedLayoutPreset.label})
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={closePdfPreview}
-                autoFocus
-                aria-label="Close PDF preview"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden={true} />
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {state.employees.length > 1 && (
+                  <select
+                    aria-label="Preview document scope"
+                    value={pdfPreviewScope}
+                    onChange={(e) =>
+                      handlePreviewScopeChange(e.target.value as PdfPreviewScope)
+                    }
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  >
+                    <option value="employee_all_months">
+                      {selectedEmployee.name} (All Months)
+                    </option>
+                    <option value="all_employees_month">
+                      All Employees ({dtrDocument.monthLabel})
+                    </option>
+                  </select>
+                )}
+                <select
+                  aria-label="Preview PDF layout"
+                  value={state.pdfLayout}
+                  onChange={(e) => handleLayoutChange(e.target.value as DtrPdfLayout)}
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                >
+                  {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={isGeneratingPdf || !pdfPreviewUrl}
+                  onClick={() => {
+                    if (!pdfPreviewUrl) return
+                    const fileName =
+                      pdfPreviewScope === 'all_employees_month'
+                        ? buildBatchDtrPdfFileName(state.dtrPeriod.year, state.dtrPeriod.month)
+                        : buildDtrAllMonthsPdfFileName(selectedEmployee.name)
+                    triggerBlobDownload(pdfPreviewUrl, fileName)
+                  }}
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden={true} />
+                  Download PDF
+                </Button>
+                <button
+                  type="button"
+                  onClick={closePdfPreview}
+                  autoFocus
+                  aria-label="Close PDF preview"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                >
+                  <X className="h-4 w-4" aria-hidden={true} />
+                </button>
+              </div>
             </div>
             <div className="min-h-0 flex-1 bg-slate-100 p-3">
-              {pdfPreviewUrl && (
+              {isGeneratingPdf && !pdfPreviewUrl ? (
+                <div className="flex h-full items-center justify-center text-sm text-slate-600">
+                  Generating {selectedLayoutPreset.shortLabel} PDF preview…
+                </div>
+              ) : pdfPreviewUrl ? (
                 <iframe
+                  key={pdfPreviewUrl}
                   title="CSC Form No. 48 PDF Preview"
                   src={pdfPreviewUrl}
                   className="h-full w-full rounded border border-slate-200 bg-white"
                 />
-              )}
+              ) : null}
             </div>
           </div>
         </dialog>
       </div>
 
-      {/* Printable HTML CSC Form No. 48 Sheet */}
+      {/* Printable HTML CSC Form No. 48 Sheet(s) */}
       <div className="overflow-x-auto pb-4 print:overflow-visible print:pb-0">
-        <CscForm48Sheet ref={printRef} document={dtrDocument} />
+        {state.pdfLayout === 'side_by_side' ? (
+          <div ref={printRef} className="space-y-6 print:space-y-0">
+            {sideBySideMonthPages.map((pair, pageIndex) => (
+              <div
+                key={`sheet-pair-${pageIndex}-${pair.map((d) => `${d.year}-${d.month}`).join('-')}`}
+                className="csc-form-48-sheet mx-auto w-full max-w-[820px] rounded-sm border border-slate-300 bg-white p-4 shadow-sm print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
+              >
+                <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-1 text-[11px] text-slate-500 print:hidden">
+                  <span>
+                    Page {pageIndex + 1} of {sideBySideMonthPages.length} (A4 Portrait · 1 × 2)
+                  </span>
+                  <span>
+                    {pair.map((d) => d.monthLabel).join('  |  ')}
+                    {pair.length === 1 ? '  |  Blank' : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 print:grid-cols-2 print:gap-3">
+                  <div className="min-w-0">
+                    <CscForm48Sheet document={pair[0]} variant="side_by_side" />
+                  </div>
+                  <div className="min-w-0">
+                    {pair[1] ? (
+                      <CscForm48Sheet document={pair[1]} variant="side_by_side" />
+                    ) : (
+                      <div className="hidden h-full min-h-[200px] rounded border border-dashed border-slate-200 bg-slate-50/50 md:flex md:items-center md:justify-center md:text-xs md:text-slate-400 print:hidden">
+                        Unused right-hand slot (blank on print/PDF)
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <CscForm48Sheet ref={printRef} document={dtrDocument} />
+        )}
       </div>
     </div>
   )

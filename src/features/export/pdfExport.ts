@@ -3,11 +3,13 @@ import { createElement } from 'react'
 import { formatMonthLabel } from '../attendance/attendanceProcessing.ts'
 import type { CscForm48Document } from '../dtr/cscForm48.ts'
 import { CscForm48PdfDocument } from './CscForm48PdfDocument.tsx'
+import { DEFAULT_PDF_LAYOUT, type DtrPdfLayout } from './pdfLayoutConfig.ts'
 
 export async function generateCscForm48PdfBlob(
   documents: CscForm48Document[],
+  layout: DtrPdfLayout = DEFAULT_PDF_LAYOUT,
 ): Promise<Blob> {
-  const element = createElement(CscForm48PdfDocument, { documents })
+  const element = createElement(CscForm48PdfDocument, { documents, layout })
   // @react-pdf/renderer pdf() accepts a ReactElement<DocumentProps>
   return pdf(element as Parameters<typeof pdf>[0]).toBlob()
 }

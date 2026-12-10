@@ -15,6 +15,7 @@ import type {
   AttendanceTransformationConfig,
   ColumnMapping,
   CscSlotOverrides,
+  DtrPdfLayout,
   DtrPeriodSelection,
   Employee,
   ImportIssue,
@@ -23,6 +24,7 @@ import type {
   ScheduleConfig,
   UploadedWorkbook,
 } from '../../types/index.ts'
+import { DEFAULT_PDF_LAYOUT } from '../../features/export/pdfLayoutConfig.ts'
 import { revokeObjectUrls } from '../../utils/format.ts'
 import {
   DEFAULT_SCHEDULE_CONFIG,
@@ -93,6 +95,10 @@ export type AppAction =
       payload: AttendanceTransformationConfig
     }
   | {
+      type: 'SET_PDF_LAYOUT'
+      payload: DtrPdfLayout
+    }
+  | {
       type: 'SET_IMPORT_DATA'
       payload: { rawRows: RawAttendanceRow[]; importIssues: ImportIssue[] }
     }
@@ -127,6 +133,7 @@ export function createInitialAppState(): AppState {
     sourceAttendanceRecords: [],
     attendanceRecords: [],
     transformationConfig: { ...DEFAULT_TRANSFORMATION_CONFIG },
+    pdfLayout: DEFAULT_PDF_LAYOUT,
     dtrPeriod: {
       year: now.getFullYear(),
       month: now.getMonth() + 1,
@@ -455,6 +462,16 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
       }
     }
 
+    case 'SET_PDF_LAYOUT':
+      return {
+        ...state,
+        pdfLayout: action.payload,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
+
     case 'SET_IMPORT_DATA':
       return {
         ...state,
@@ -569,6 +586,7 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
         ...fresh,
         scheduleConfig: state.scheduleConfig,
         transformationConfig: state.transformationConfig,
+        pdfLayout: state.pdfLayout,
       }
     }
 

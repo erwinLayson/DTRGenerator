@@ -84,10 +84,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Print baseline: preserve Letter paper dimensions and hide app chrome */
+/* Print baseline: preserve A4 paper dimensions and hide app chrome */
 @page {
-  size: letter portrait;
-  margin: 0.4in;
+  size: A4 portrait;
+  margin: 12mm;
 }
 
 @media print {
@@ -104,5 +104,10 @@
   .csc-form-48-sheet {
     page-break-after: always;
     break-after: page;
+  }
+
+  .csc-form-48-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
   }
 }
