@@ -2,6 +2,7 @@ import type {
   AttendanceFlag,
   AttendanceSourceRecord,
   AttendanceTransformationConfig,
+  CustomDtrAutoSchedule,
   CustomDtrDayEntry,
   CustomDtrRecord,
   CustomDtrRowStatus,
@@ -25,6 +26,27 @@ import {
 import { isValidCalendarDate, normalizeExcelTime } from '../excel-import/excelDateTime.ts'
 
 export const MAX_CUSTOM_DTR_RANGE_DAYS = 366
+
+export const DEFAULT_CUSTOM_AUTO_SCHEDULE: CustomDtrAutoSchedule = {
+  simpleTimeIn: '08:00',
+  simpleTimeOut: '17:00',
+  amArrival: '08:00',
+  amDeparture: '12:00',
+  pmArrival: '13:00',
+  pmDeparture: '17:00',
+  workingDays: [1, 2, 3, 4, 5],
+  excludedDates: [],
+}
+
+export const CUSTOM_WEEKDAY_OPTIONS: Array<{ value: number; label: string; shortLabel: string }> = [
+  { value: 1, label: 'Monday', shortLabel: 'Mon' },
+  { value: 2, label: 'Tuesday', shortLabel: 'Tue' },
+  { value: 3, label: 'Wednesday', shortLabel: 'Wed' },
+  { value: 4, label: 'Thursday', shortLabel: 'Thu' },
+  { value: 5, label: 'Friday', shortLabel: 'Fri' },
+  { value: 6, label: 'Saturday', shortLabel: 'Sat' },
+  { value: 0, label: 'Sunday', shortLabel: 'Sun' },
+]
 
 export interface CustomDateRangeInput {
   employeeName: string
@@ -476,6 +498,248 @@ export function generateCustomDtrRows(
         pmArrival: prev?.pmArrival ?? '',
         pmDeparture: prev?.pmDeparture ?? '',
         remarks: prev?.remarks ?? '',
+        entrySource: prev?.entrySource ?? 'blank',
+        isManuallyEdited: prev?.isManuallyEdited ?? false,
+      },
+      options,
+    )
+  })
+}
+
+export interface AutoScheduleValidationResult {
+  valid: boolean
+  errors: string[]
+}
+
+export function validateCustomAutoSchedule(
+  format: DtrDisplayFormat,
+  schedule: CustomDtrAutoSchedule,
+  lunchBreakEnabled: boolean,
+  lunchStart: string,
+  lunchEnd: string,
+): AutoScheduleValidationResult {
+  const errors: string[] = []
+
+  if (schedule.workingDays.length === 0) {
+    errors.push('Select at least one working day for automatic generation.')
+  }
+
+  if (format === 'simple') {
+    const timeIn = parseSlotTime(schedule.simpleTimeIn, 'Expected Time In')
+    const timeOut = parseSlotTime(schedule.simpleTimeOut, 'Expected Time Out')
+    if (timeIn.empty) errors.push('Expected Time In is required.')
+    else if (timeIn.error) errors.push(timeIn.error)
+
+    if (timeOut.empty) errors.push('Expected Time Out is required.')
+    else if (timeOut.error) errors.push(timeOut.error)
+
+    if (
+      !timeIn.empty &&
+      !timeOut.empty &&
+      timeIn.minutes !== undefined &&
+      timeOut.minutes !== undefined &&
+      timeOut.minutes <= timeIn.minutes
+    ) {
+      errors.push('Expected Time Out must be later than Expected Time In.')
+    }
+
+    if (lunchBreakEnabled) {
+      const lStart = parseSlotTime(lunchStart, 'Lunch Start')
+      const lEnd = parseSlotTime(lunchEnd, 'Lunch End')
+      if (lStart.empty || lEnd.empty) {
+        errors.push('Provide both Lunch Start and Lunch End, or enable No Lunch Break.')
+      } else if (lStart.error || lEnd.error) {
+        if (lStart.error) errors.push(lStart.error)
+        if (lEnd.error) errors.push(lEnd.error)
+      } else if (
+        lStart.minutes !== undefined &&
+        lEnd.minutes !== undefined &&
+        lEnd.minutes <= lStart.minutes
+      ) {
+        errors.push('Lunch End must be later than Lunch Start.')
+      }
+    }
+  } else if (format === 'full_day') {
+    const amIn = parseSlotTime(schedule.amArrival, 'Expected AM Arrival')
+    const amOut = parseSlotTime(schedule.amDeparture, 'Expected AM Departure')
+    const pmIn = parseSlotTime(schedule.pmArrival, 'Expected PM Arrival')
+    const pmOut = parseSlotTime(schedule.pmDeparture, 'Expected PM Departure')
+
+    const hasAmAny = !amIn.empty || !amOut.empty
+    const hasPmAny = !pmIn.empty || !pmOut.empty
+    if (!hasAmAny && !hasPmAny) {
+      errors.push('Enter expected AM and/or PM arrival and departure times.')
+    }
+
+    if (hasAmAny) {
+      if (amIn.empty) errors.push('Expected AM Arrival is required when AM shift is enabled.')
+      else if (amIn.error) errors.push(amIn.error)
+      if (amOut.empty) errors.push('Expected AM Departure is required when AM shift is enabled.')
+      else if (amOut.error) errors.push(amOut.error)
+      if (
+        amIn.minutes !== undefined &&
+        amOut.minutes !== undefined &&
+        amOut.minutes <= amIn.minutes
+      ) {
+        errors.push('Expected AM Departure must be later than Expected AM Arrival.')
+      }
+    }
+
+    if (hasPmAny) {
+      if (pmIn.empty) errors.push('Expected PM Arrival is required when PM shift is enabled.')
+      else if (pmIn.error) errors.push(pmIn.error)
+      if (pmOut.empty) errors.push('Expected PM Departure is required when PM shift is enabled.')
+      else if (pmOut.error) errors.push(pmOut.error)
+      if (
+        pmIn.minutes !== undefined &&
+        pmOut.minutes !== undefined &&
+        pmOut.minutes <= pmIn.minutes
+      ) {
+        errors.push('Expected PM Departure must be later than Expected PM Arrival.')
+      }
+    }
+
+    if (
+      amOut.minutes !== undefined &&
+      pmIn.minutes !== undefined &&
+      pmIn.minutes < amOut.minutes
+    ) {
+      errors.push('Expected AM and PM shifts overlap (PM Arrival must be at or after AM Departure).')
+    }
+  } else if (format === 'morning_only') {
+    const amIn = parseSlotTime(schedule.amArrival, 'Expected AM Arrival')
+    const amOut = parseSlotTime(schedule.amDeparture, 'Expected AM Departure')
+    if (amIn.empty) errors.push('Expected AM Arrival is required.')
+    else if (amIn.error) errors.push(amIn.error)
+    if (amOut.empty) errors.push('Expected AM Departure is required.')
+    else if (amOut.error) errors.push(amOut.error)
+    if (
+      amIn.minutes !== undefined &&
+      amOut.minutes !== undefined &&
+      amOut.minutes <= amIn.minutes
+    ) {
+      errors.push('Expected AM Departure must be later than Expected AM Arrival.')
+    }
+  } else {
+    const pmIn = parseSlotTime(schedule.pmArrival, 'Expected PM Arrival')
+    const pmOut = parseSlotTime(schedule.pmDeparture, 'Expected PM Departure')
+    if (pmIn.empty) errors.push('Expected PM Arrival is required.')
+    else if (pmIn.error) errors.push(pmIn.error)
+    if (pmOut.empty) errors.push('Expected PM Departure is required.')
+    else if (pmOut.error) errors.push(pmOut.error)
+    if (
+      pmIn.minutes !== undefined &&
+      pmOut.minutes !== undefined &&
+      pmOut.minutes <= pmIn.minutes
+    ) {
+      errors.push('Expected PM Departure must be later than Expected PM Arrival.')
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+  }
+}
+
+export function getUtcDayOfWeek(year: number, month: number, day: number): number {
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay()
+}
+
+export function countManuallyEditedRows(rows: CustomDtrDayEntry[]): number {
+  return rows.filter((row) => Boolean(row.isManuallyEdited)).length
+}
+
+export function clearCustomDtrRows(rows: CustomDtrDayEntry[]): CustomDtrDayEntry[] {
+  return rows.map((row) => ({
+    ...row,
+    amArrival: '',
+    amDeparture: '',
+    pmArrival: '',
+    pmDeparture: '',
+    remarks: '',
+    workedHours: null,
+    status: 'empty',
+    issues: [],
+    entrySource: 'blank',
+    isManuallyEdited: false,
+  }))
+}
+
+export function applyAutomaticAttendance(
+  rows: CustomDtrDayEntry[],
+  options: {
+    format: DtrDisplayFormat
+    lunchBreakEnabled: boolean
+    lunchStart: string
+    lunchEnd: string
+    autoSchedule: CustomDtrAutoSchedule
+    preserveManualEdits: boolean
+  },
+): CustomDtrDayEntry[] {
+  const workingDaySet = new Set(options.autoSchedule.workingDays)
+  const excludedSet = new Set(options.autoSchedule.excludedDates)
+
+  return rows.map((row) => {
+    if (options.preserveManualEdits && row.isManuallyEdited) {
+      return evaluateCustomDtrRow(row, options)
+    }
+
+    const dayOfWeek = getUtcDayOfWeek(row.year, row.month, row.day)
+    const isWorkingDay = workingDaySet.has(dayOfWeek) && !excludedSet.has(row.date)
+
+    if (!isWorkingDay) {
+      return evaluateCustomDtrRow(
+        {
+          ...row,
+          amArrival: '',
+          amDeparture: '',
+          pmArrival: '',
+          pmDeparture: '',
+          remarks: '',
+          entrySource: 'blank',
+          isManuallyEdited: false,
+        },
+        options,
+      )
+    }
+
+    const slots =
+      options.format === 'simple'
+        ? {
+            amArrival: options.autoSchedule.simpleTimeIn,
+            amDeparture: '',
+            pmArrival: '',
+            pmDeparture: options.autoSchedule.simpleTimeOut,
+          }
+        : options.format === 'morning_only'
+          ? {
+              amArrival: options.autoSchedule.amArrival,
+              amDeparture: options.autoSchedule.amDeparture,
+              pmArrival: '',
+              pmDeparture: '',
+            }
+          : options.format === 'afternoon_only'
+            ? {
+                amArrival: '',
+                amDeparture: '',
+                pmArrival: options.autoSchedule.pmArrival,
+                pmDeparture: options.autoSchedule.pmDeparture,
+              }
+            : {
+                amArrival: options.autoSchedule.amArrival,
+                amDeparture: options.autoSchedule.amDeparture,
+                pmArrival: options.autoSchedule.pmArrival,
+                pmDeparture: options.autoSchedule.pmDeparture,
+              }
+
+    return evaluateCustomDtrRow(
+      {
+        ...row,
+        ...slots,
+        remarks: '',
+        entrySource: 'auto',
+        isManuallyEdited: false,
       },
       options,
     )
@@ -541,6 +805,7 @@ export function buildCustomDtrEmployee(record: CustomDtrRecord): Employee {
     id: record.linkedEmployeeId ?? `custom-emp-${record.id}`,
     code: record.employeeCode?.trim() || 'CUSTOM',
     name: record.employeeName.trim(),
+    position: record.position?.trim() || undefined,
     department: record.department?.trim() || undefined,
     availableMonths: extractMonthsInRange(record.startDate, record.endDate),
     recordCount: stats.loggedDays,

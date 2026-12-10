@@ -8,8 +8,12 @@ import {
   Eraser,
   Eye,
   FileText,
+  Info,
+  PencilLine,
   Plus,
   Printer,
+  RotateCcw,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
@@ -36,6 +40,8 @@ import {
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
 import type {
+  CustomDtrAutoSchedule,
+  CustomDtrGenerationMode,
   CustomDtrRecord,
   DtrDisplayFormat,
   DtrPaperSize,
@@ -58,12 +64,17 @@ import {
   triggerBlobDownload,
 } from '../export/index.ts'
 import {
+  applyAutomaticAttendance,
   buildCustomDtrDocuments,
   clampDateToMonth,
   computeCustomDtrSummary,
+  countManuallyEditedRows,
+  CUSTOM_WEEKDAY_OPTIONS,
+  DEFAULT_CUSTOM_AUTO_SCHEDULE,
   extractMonthsInRange,
   generateCustomDtrRows,
   getRowStatusLabel,
+  validateCustomAutoSchedule,
   validateCustomDateRange,
 } from './customDtrProcessing.ts'
 
@@ -108,6 +119,8 @@ export function CustomDtrPage() {
   const initialDates = useMemo(() => getDefaultDateRange(), [])
 
   const [employeeName, setEmployeeName] = useState(activeRecord?.employeeName ?? '')
+  const [position, setPosition] = useState(activeRecord?.position ?? '')
+  const [department, setDepartment] = useState(activeRecord?.department ?? '')
   const [employeeCode, setEmployeeCode] = useState(activeRecord?.employeeCode ?? '')
   const [linkedEmployeeId, setLinkedEmployeeId] = useState<string | undefined>(
     activeRecord?.linkedEmployeeId,
@@ -126,6 +139,18 @@ export function CustomDtrPage() {
   const [endYear, setEndYear] = useState(
     Number((activeRecord?.endDate ?? initialDates.endDate).slice(0, 4)),
   )
+  const [generationMode, setGenerationMode] = useState<CustomDtrGenerationMode>(
+    activeRecord?.generationMode ?? 'manual',
+  )
+  const [autoSchedule, setAutoSchedule] = useState<CustomDtrAutoSchedule>(
+    activeRecord?.autoSchedule ?? DEFAULT_CUSTOM_AUTO_SCHEDULE,
+  )
+  const [holidayInput, setHolidayInput] = useState(
+    activeRecord?.startDate ?? initialDates.startDate,
+  )
+  const [pendingOverwriteCount, setPendingOverwriteCount] = useState<number | null>(null)
+  const [pendingClearConfirm, setPendingClearConfirm] = useState(false)
+
   const [format, setFormat] = useState<DtrDisplayFormat>(
     activeRecord?.format ?? state.transformationConfig.mode,
   )
@@ -167,13 +192,29 @@ export function CustomDtrPage() {
     [employeeName, startDate, endDate, startMonth, startYear, endMonth, endYear],
   )
 
+  const autoScheduleValidation = useMemo(
+    () =>
+      validateCustomAutoSchedule(
+        format,
+        autoSchedule,
+        lunchBreakEnabled,
+        lunchStart,
+        lunchEnd,
+      ),
+    [format, autoSchedule, lunchBreakEnabled, lunchStart, lunchEnd],
+  )
+
   const syncStartDatePicker = (nextDate: string) => {
     setStartDate(nextDate)
     if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
       setStartYear(Number(nextDate.slice(0, 4)))
       setStartMonth(Number(nextDate.slice(5, 7)))
+      if (holidayInput < nextDate || holidayInput > endDate) {
+        setHolidayInput(nextDate)
+      }
     }
     setFormErrors([])
+    setPendingOverwriteCount(null)
   }
 
   const syncEndDatePicker = (nextDate: string) => {
@@ -183,6 +224,7 @@ export function CustomDtrPage() {
       setEndMonth(Number(nextDate.slice(5, 7)))
     }
     setFormErrors([])
+    setPendingOverwriteCount(null)
   }
 
   const syncStartMonthOrYear = (nextYear: number, nextMonth: number) => {
@@ -205,8 +247,26 @@ export function CustomDtrPage() {
     setFormErrors([])
   }
 
+  const updateAutoScheduleState = (patch: Partial<CustomDtrAutoSchedule>) => {
+    const nextSchedule = { ...autoSchedule, ...patch }
+    setAutoSchedule(nextSchedule)
+    setFormErrors([])
+    setPendingOverwriteCount(null)
+    if (activeRecord) {
+      dispatch({
+        type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+        payload: {
+          recordId: activeRecord.id,
+          updates: { autoSchedule: nextSchedule },
+        },
+      })
+    }
+  }
+
   const loadDraftIntoForm = (rec: CustomDtrRecord) => {
     setEmployeeName(rec.employeeName)
+    setPosition(rec.position ?? '')
+    setDepartment(rec.department ?? '')
     setEmployeeCode(rec.employeeCode ?? '')
     setLinkedEmployeeId(rec.linkedEmployeeId)
     setStartDate(rec.startDate)
@@ -215,21 +275,28 @@ export function CustomDtrPage() {
     setStartMonth(Number(rec.startDate.slice(5, 7)))
     setEndYear(Number(rec.endDate.slice(0, 4)))
     setEndMonth(Number(rec.endDate.slice(5, 7)))
+    setGenerationMode(rec.generationMode ?? 'manual')
+    setAutoSchedule(rec.autoSchedule ?? DEFAULT_CUSTOM_AUTO_SCHEDULE)
+    setHolidayInput(rec.startDate)
     setFormat(rec.format)
     setLunchBreakEnabled(rec.lunchBreakEnabled)
     setLunchStart(rec.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart)
     setLunchEnd(rec.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd)
     setMonthFilter('ALL')
     setFormErrors([])
+    setPendingOverwriteCount(null)
+    setPendingClearConfirm(false)
   }
 
-  const handleGenerateRows = () => {
+  const handleGenerateManualRows = () => {
     if (!rangeValidation.valid) {
       setFormErrors(rangeValidation.errors)
       return
     }
 
     setFormErrors([])
+    setPendingOverwriteCount(null)
+    setPendingClearConfirm(false)
     const now = Date.now()
     const rows = generateCustomDtrRows(
       startDate,
@@ -248,8 +315,12 @@ export function CustomDtrPage() {
       linkedEmployeeId,
       employeeName: employeeName.trim(),
       employeeCode: employeeCode.trim() || undefined,
+      position: position.trim() || undefined,
+      department: department.trim() || undefined,
       startDate,
       endDate,
+      generationMode: 'manual',
+      autoSchedule,
       format,
       lunchBreakEnabled,
       lunchStart,
@@ -262,10 +333,126 @@ export function CustomDtrPage() {
     dispatch({ type: 'UPSERT_CUSTOM_DTR_RECORD', payload: record })
     setMonthFilter('ALL')
     showToast({
-      title: activeRecord ? 'Custom DTR range updated' : 'Custom DTR table generated',
-      description: `Generated ${rows.length} calendar day(s) from ${startDate} to ${endDate}.`,
+      title: activeRecord ? 'Custom DTR range updated' : 'Manual DTR table generated',
+      description: `Prepared ${rows.length} blank/editable calendar day(s) from ${startDate} to ${endDate}.`,
       variant: 'success',
     })
+  }
+
+  const executeAutomaticGeneration = (preserveManualEdits: boolean) => {
+    const now = Date.now()
+    const baseRows = generateCustomDtrRows(
+      startDate,
+      endDate,
+      activeRecord ? activeRecord.rows : [],
+      {
+        format,
+        lunchBreakEnabled,
+        lunchStart,
+        lunchEnd,
+      },
+    )
+    const populatedRows = applyAutomaticAttendance(baseRows, {
+      format,
+      lunchBreakEnabled,
+      lunchStart,
+      lunchEnd,
+      autoSchedule,
+      preserveManualEdits,
+    })
+
+    const record: CustomDtrRecord = {
+      id: activeRecord?.id ?? `custom-dtr-${now}`,
+      linkedEmployeeId,
+      employeeName: employeeName.trim(),
+      employeeCode: employeeCode.trim() || undefined,
+      position: position.trim() || undefined,
+      department: department.trim() || undefined,
+      startDate,
+      endDate,
+      generationMode: 'automatic',
+      autoSchedule,
+      format,
+      lunchBreakEnabled,
+      lunchStart,
+      lunchEnd,
+      rows: populatedRows,
+      createdAt: activeRecord?.createdAt ?? now,
+      updatedAt: now,
+    }
+
+    dispatch({ type: 'UPSERT_CUSTOM_DTR_RECORD', payload: record })
+    setMonthFilter('ALL')
+    setPendingOverwriteCount(null)
+    setPendingClearConfirm(false)
+
+    const filledCount = populatedRows.filter((row) => row.status !== 'empty').length
+    showToast({
+      title: 'Schedule-based attendance generated',
+      description: preserveManualEdits
+        ? `Populated working days while preserving manually edited entries (${filledCount} logged day(s)).`
+        : `Populated ${filledCount} working day(s) from ${startDate} to ${endDate}.`,
+      variant: 'success',
+    })
+  }
+
+  const handleRequestAutomaticGeneration = () => {
+    const combinedErrors = [
+      ...(rangeValidation.valid ? [] : rangeValidation.errors),
+      ...(autoScheduleValidation.valid ? [] : autoScheduleValidation.errors),
+    ]
+    if (combinedErrors.length > 0) {
+      setFormErrors(combinedErrors)
+      return
+    }
+
+    setFormErrors([])
+    if (activeRecord) {
+      const candidateRows = generateCustomDtrRows(
+        startDate,
+        endDate,
+        activeRecord.rows,
+        {
+          format,
+          lunchBreakEnabled,
+          lunchStart,
+          lunchEnd,
+        },
+      )
+      const manualCount = countManuallyEditedRows(candidateRows)
+      if (manualCount > 0) {
+        setPendingOverwriteCount(manualCount)
+        return
+      }
+    }
+
+    executeAutomaticGeneration(false)
+  }
+
+  const handleRequestClearAttendance = () => {
+    if (!activeRecord) return
+    const manualCount = countManuallyEditedRows(activeRecord.rows)
+    if (manualCount > 0 && !pendingClearConfirm) {
+      setPendingClearConfirm(true)
+      return
+    }
+    dispatch({ type: 'CLEAR_ALL_CUSTOM_DTR_ROWS', payload: { recordId: activeRecord.id } })
+    setPendingClearConfirm(false)
+    setPendingOverwriteCount(null)
+    showToast({
+      title: 'Attendance entries cleared',
+      description: 'All attendance times and remarks were reset to blank.',
+      variant: 'info',
+    })
+  }
+
+  const handleToggleHolidayDate = (isoDate: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return
+    const exists = autoSchedule.excludedDates.includes(isoDate)
+    const nextExcluded = exists
+      ? autoSchedule.excludedDates.filter((d) => d !== isoDate)
+      : [...autoSchedule.excludedDates, isoDate].sort()
+    updateAutoScheduleState({ excludedDates: nextExcluded })
   }
 
   const handleStartNewDraft = () => {
@@ -277,6 +464,8 @@ export function CustomDtrPage() {
       employeeName: '',
       startDate: freshDates.startDate,
       endDate: freshDates.endDate,
+      generationMode: 'manual',
+      autoSchedule: DEFAULT_CUSTOM_AUTO_SCHEDULE,
       format: state.transformationConfig.mode,
       lunchBreakEnabled: Boolean(
         state.transformationConfig.lunchStart && state.transformationConfig.lunchEnd,
@@ -467,7 +656,7 @@ export function CustomDtrPage() {
       <div className="no-print space-y-6">
         <PageHeader
           title="Create Custom DTR"
-          description="Manually build a Daily Time Record for any custom date range without importing an Excel file."
+          description="Create a CSC Form No. 48 Daily Time Record using Manual Attendance Entry or Automatic Schedule Generation without importing an Excel file."
           actions={
             <>
               {state.customDtrRecords.length > 0 ? (
@@ -561,8 +750,13 @@ export function CustomDtrPage() {
 
         {/* 1. Custom DTR Configuration */}
         <FilterPanel
-          title="Custom Date Range &amp; Employee Setup"
-          description="Select an employee or enter a name, pick the start and end dates, and choose the DTR attendance format."
+          title="1. Employee &amp; Date Range Configuration"
+          description="Enter employee details, choose your custom date range, and pick Manual Entry or Automatic Schedule Generation."
+          actions={
+            <Badge variant={generationMode === 'automatic' ? 'warning' : 'neutral'}>
+              Mode: {generationMode === 'automatic' ? 'Automatic Schedule' : 'Manual Entry'}
+            </Badge>
+          }
         >
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -571,7 +765,7 @@ export function CustomDtrPage() {
                   htmlFor="custom-employee-name"
                   className="block text-xs font-medium text-slate-700"
                 >
-                  Employee Name *
+                  Employee Full Name *
                 </label>
                 <input
                   id="custom-employee-name"
@@ -589,6 +783,64 @@ export function CustomDtrPage() {
                         payload: {
                           recordId: activeRecord.id,
                           updates: { employeeName: nextName, linkedEmployeeId: undefined },
+                        },
+                      })
+                    }
+                  }}
+                  className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="custom-employee-position"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Position / Designation (Optional)
+                </label>
+                <input
+                  id="custom-employee-position"
+                  type="text"
+                  placeholder="e.g., Project Assistant / Intern"
+                  value={position}
+                  onChange={(e) => {
+                    const nextPos = e.target.value
+                    setPosition(nextPos)
+                    if (activeRecord) {
+                      dispatch({
+                        type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                        payload: {
+                          recordId: activeRecord.id,
+                          updates: { position: nextPos },
+                        },
+                      })
+                    }
+                  }}
+                  className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="custom-employee-department"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Office / Department (Optional)
+                </label>
+                <input
+                  id="custom-employee-department"
+                  type="text"
+                  placeholder="e.g., Technology Business Incubator"
+                  value={department}
+                  onChange={(e) => {
+                    const nextDept = e.target.value
+                    setDepartment(nextDept)
+                    if (activeRecord) {
+                      dispatch({
+                        type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                        payload: {
+                          recordId: activeRecord.id,
+                          updates: { department: nextDept },
                         },
                       })
                     }
@@ -645,6 +897,8 @@ export function CustomDtrPage() {
                       }
                       setEmployeeName(emp.name)
                       setEmployeeCode(emp.code)
+                      setPosition(emp.position ?? '')
+                      setDepartment(emp.department ?? '')
                       setLinkedEmployeeId(emp.id)
                       setFormErrors([])
                       if (activeRecord) {
@@ -655,6 +909,8 @@ export function CustomDtrPage() {
                             updates: {
                               employeeName: emp.name,
                               employeeCode: emp.code,
+                              position: emp.position,
+                              department: emp.department,
                               linkedEmployeeId: emp.id,
                             },
                           },
@@ -793,14 +1049,120 @@ export function CustomDtrPage() {
               </div>
             </div>
 
-            {/* Format, Lunch Deduction & Generate Action */}
+            {/* Attendance Generation Mode Selector */}
+            <div className="border-t border-slate-200 pt-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-slate-800">Attendance Generation Mode</p>
+                {rangeValidation.dayCount > 0 ? (
+                  <span className="text-[11px] text-slate-500">
+                    {rangeValidation.dayCount} calendar day(s) in range
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGenerationMode('manual')
+                    setPendingOverwriteCount(null)
+                    if (activeRecord) {
+                      dispatch({
+                        type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                        payload: {
+                          recordId: activeRecord.id,
+                          updates: { generationMode: 'manual' },
+                        },
+                      })
+                    }
+                  }}
+                  className={`flex items-start gap-3 rounded border p-3 text-left transition cursor-pointer ${
+                    generationMode === 'manual'
+                      ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                      : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <PencilLine
+                    className={`mt-0.5 h-4 w-4 shrink-0 ${
+                      generationMode === 'manual' ? 'text-white' : 'text-slate-600'
+                    }`}
+                    aria-hidden={true}
+                  />
+                  <div>
+                    <p className="text-xs font-semibold">Mode A: Manual Attendance Entry</p>
+                    <p
+                      className={`mt-0.5 text-[11px] leading-snug ${
+                        generationMode === 'manual' ? 'text-slate-200' : 'text-slate-500'
+                      }`}
+                    >
+                      Generate blank calendar rows and enter daily times manually per date.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGenerationMode('automatic')
+                    setPendingOverwriteCount(null)
+                    if (activeRecord) {
+                      dispatch({
+                        type: 'UPDATE_CUSTOM_DTR_OPTIONS',
+                        payload: {
+                          recordId: activeRecord.id,
+                          updates: { generationMode: 'automatic' },
+                        },
+                      })
+                    }
+                  }}
+                  className={`flex items-start gap-3 rounded border p-3 text-left transition cursor-pointer ${
+                    generationMode === 'automatic'
+                      ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                      : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  <Sparkles
+                    className={`mt-0.5 h-4 w-4 shrink-0 ${
+                      generationMode === 'automatic' ? 'text-white' : 'text-slate-600'
+                    }`}
+                    aria-hidden={true}
+                  />
+                  <div>
+                    <p className="text-xs font-semibold">
+                      Mode B: Automatic Attendance Generation
+                    </p>
+                    <p
+                      className={`mt-0.5 text-[11px] leading-snug ${
+                        generationMode === 'automatic' ? 'text-slate-200' : 'text-slate-500'
+                      }`}
+                    >
+                      Configure a working schedule once and auto-fill applicable working days.
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {generationMode === 'automatic' ? (
+                <div className="flex items-start gap-2.5 rounded border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden={true} />
+                  <p>
+                    <strong>Schedule-Based Generation Mode:</strong> Automatically generated entries
+                    are schedule-based values supplied by the user — they do not represent
+                    independently recorded or biometric timekeeper punches. You can edit any row
+                    afterward.
+                  </p>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Format & Lunch Break Settings */}
             <div className="grid gap-3 border-t border-slate-200 pt-3.5 lg:grid-cols-12 lg:items-end">
               <div className="lg:col-span-4">
                 <label
                   htmlFor="custom-dtr-format"
                   className="block text-xs font-medium text-slate-700"
                 >
-                  Attendance Format
+                  DTR Display Format
                 </label>
                 <select
                   id="custom-dtr-format"
@@ -834,9 +1196,10 @@ export function CustomDtrPage() {
                     <label className="inline-flex items-center gap-2 pb-2 text-xs text-slate-700 cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={lunchBreakEnabled}
+                        checked={!lunchBreakEnabled}
                         onChange={(e) => {
-                          const enabled = e.target.checked
+                          const noLunch = e.target.checked
+                          const enabled = !noLunch
                           setLunchBreakEnabled(enabled)
                           if (activeRecord) {
                             dispatch({
@@ -850,14 +1213,14 @@ export function CustomDtrPage() {
                         }}
                         className="h-4 w-4 rounded border-slate-300 accent-slate-900"
                       />
-                      <span>Deduct lunch break</span>
+                      <span>No Lunch Break</span>
                     </label>
                     <div className="w-24">
                       <label
                         htmlFor="custom-lunch-start"
                         className="block text-[11px] font-medium text-slate-600"
                       >
-                        Lunch Out
+                        Lunch Start
                       </label>
                       <input
                         id="custom-lunch-start"
@@ -884,7 +1247,7 @@ export function CustomDtrPage() {
                         htmlFor="custom-lunch-end"
                         className="block text-[11px] font-medium text-slate-600"
                       >
-                        Lunch In
+                        Lunch End
                       </label>
                       <input
                         id="custom-lunch-end"
@@ -916,17 +1279,339 @@ export function CustomDtrPage() {
                 )}
               </div>
 
-              <div className="flex justify-end lg:col-span-3">
-                <Button
-                  variant="primary"
-                  onClick={handleGenerateRows}
-                  className="w-full lg:w-auto"
-                >
-                  <CalendarPlus className="h-4 w-4" aria-hidden={true} />
-                  {activeRecord ? 'Update / Generate Rows' : 'Generate Attendance Rows'}
-                </Button>
-              </div>
+              {generationMode === 'manual' ? (
+                <div className="flex justify-end lg:col-span-3">
+                  <Button
+                    variant="primary"
+                    onClick={handleGenerateManualRows}
+                    className="w-full lg:w-auto"
+                  >
+                    <CalendarPlus className="h-4 w-4" aria-hidden={true} />
+                    {activeRecord ? 'Update Date Range' : 'Generate Attendance Rows'}
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex justify-end lg:col-span-3">
+                  <span className="pb-2 text-[11px] text-slate-500">
+                    Configure schedule below to generate
+                  </span>
+                </div>
+              )}
             </div>
+
+            {/* Automatic Attendance Generation Schedule Panel */}
+            {generationMode === 'automatic' ? (
+              <div className="space-y-4 rounded border border-slate-200 bg-slate-50/70 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-slate-900">
+                      Automatic Schedule Configuration
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Expected times, working days, and excluded holidays used when generating
+                      attendance.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeRecord && activeRecord.rows.some((r) => r.status !== 'empty') ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleRequestClearAttendance}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
+                        Clear Attendance
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={handleRequestAutomaticGeneration}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden={true} />
+                      {activeRecord && activeRecord.rows.length > 0
+                        ? 'Regenerate Attendance'
+                        : 'Generate Attendance'}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Schedule times matching selected DTR Display Format */}
+                {format === 'simple' ? (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <label
+                        htmlFor="auto-simple-in"
+                        className="block text-[11px] font-medium text-slate-700"
+                      >
+                        Expected Time In
+                      </label>
+                      <input
+                        id="auto-simple-in"
+                        type="time"
+                        value={autoSchedule.simpleTimeIn}
+                        onChange={(e) => updateAutoScheduleState({ simpleTimeIn: e.target.value })}
+                        className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="auto-simple-out"
+                        className="block text-[11px] font-medium text-slate-700"
+                      >
+                        Expected Time Out
+                      </label>
+                      <input
+                        id="auto-simple-out"
+                        type="time"
+                        value={autoSchedule.simpleTimeOut}
+                        onChange={(e) => updateAutoScheduleState({ simpleTimeOut: e.target.value })}
+                        className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 flex items-end">
+                      <p className="pb-1 text-[11px] text-slate-500">
+                        Simple format maps Time In to AM Arrival and Time Out to PM Departure without
+                        splitting lunch cells.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {format !== 'afternoon_only' ? (
+                      <>
+                        <div>
+                          <label
+                            htmlFor="auto-am-in"
+                            className="block text-[11px] font-medium text-slate-700"
+                          >
+                            Expected AM Arrival
+                          </label>
+                          <input
+                            id="auto-am-in"
+                            type="time"
+                            value={autoSchedule.amArrival}
+                            onChange={(e) => updateAutoScheduleState({ amArrival: e.target.value })}
+                            className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="auto-am-out"
+                            className="block text-[11px] font-medium text-slate-700"
+                          >
+                            Expected AM Departure
+                          </label>
+                          <input
+                            id="auto-am-out"
+                            type="time"
+                            value={autoSchedule.amDeparture}
+                            onChange={(e) =>
+                              updateAutoScheduleState({ amDeparture: e.target.value })
+                            }
+                            className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                          />
+                        </div>
+                      </>
+                    ) : null}
+                    {format !== 'morning_only' ? (
+                      <>
+                        <div>
+                          <label
+                            htmlFor="auto-pm-in"
+                            className="block text-[11px] font-medium text-slate-700"
+                          >
+                            Expected PM Arrival
+                          </label>
+                          <input
+                            id="auto-pm-in"
+                            type="time"
+                            value={autoSchedule.pmArrival}
+                            onChange={(e) => updateAutoScheduleState({ pmArrival: e.target.value })}
+                            className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="auto-pm-out"
+                            className="block text-[11px] font-medium text-slate-700"
+                          >
+                            Expected PM Departure
+                          </label>
+                          <input
+                            id="auto-pm-out"
+                            type="time"
+                            value={autoSchedule.pmDeparture}
+                            onChange={(e) =>
+                              updateAutoScheduleState({ pmDeparture: e.target.value })
+                            }
+                            className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                          />
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                )}
+
+                {/* Working Days & Excluded Holidays */}
+                <div className="grid gap-4 border-t border-slate-200 pt-3 lg:grid-cols-2">
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-medium text-slate-700">
+                      Working Days (unselected days stay blank)
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {CUSTOM_WEEKDAY_OPTIONS.map((dayOption) => {
+                        const checked = autoSchedule.workingDays.includes(dayOption.value)
+                        return (
+                          <button
+                            key={dayOption.value}
+                            type="button"
+                            onClick={() => {
+                              const nextDays = checked
+                                ? autoSchedule.workingDays.filter((d) => d !== dayOption.value)
+                                : [...autoSchedule.workingDays, dayOption.value].sort()
+                              updateAutoScheduleState({ workingDays: nextDays })
+                            }}
+                            className={`rounded border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                              checked
+                                ? 'border-slate-900 bg-slate-900 text-white'
+                                : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {dayOption.shortLabel}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="auto-holiday-date"
+                      className="mb-1.5 block text-[11px] font-medium text-slate-700"
+                    >
+                      Exclude Holidays / Non-Working Dates (Optional)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        id="auto-holiday-date"
+                        type="date"
+                        min={startDate}
+                        max={endDate}
+                        value={holidayInput}
+                        onChange={(e) => setHolidayInput(e.target.value)}
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900"
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          if (!holidayInput || holidayInput < startDate || holidayInput > endDate) {
+                            showToast({
+                              title: 'Invalid holiday date',
+                              description: 'Choose a date inside the configured Start and End Date range.',
+                              variant: 'warning',
+                            })
+                            return
+                          }
+                          if (!autoSchedule.excludedDates.includes(holidayInput)) {
+                            handleToggleHolidayDate(holidayInput)
+                          }
+                        }}
+                      >
+                        Exclude Date
+                      </Button>
+                    </div>
+                    {autoSchedule.excludedDates.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {autoSchedule.excludedDates.map((iso) => (
+                          <span
+                            key={iso}
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-700"
+                          >
+                            {iso}
+                            <button
+                              type="button"
+                              aria-label={`Remove excluded holiday ${iso}`}
+                              onClick={() => handleToggleHolidayDate(iso)}
+                              className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                            >
+                              <X className="h-3 w-3" aria-hidden={true} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Confirmation prompt when manually edited rows would be affected */}
+                {pendingOverwriteCount !== null ? (
+                  <div className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                    <p className="font-semibold">
+                      Preserve or overwrite {pendingOverwriteCount} manually edited{' '}
+                      {pendingOverwriteCount === 1 ? 'entry' : 'entries'}?
+                    </p>
+                    <p className="mt-1 text-amber-800">
+                      Regenerating attendance can either keep your manual edits untouched and fill
+                      remaining working days, or overwrite every date with the schedule above.
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => executeAutomaticGeneration(true)}
+                      >
+                        Keep Manual Edits &amp; Fill Others
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => executeAutomaticGeneration(false)}
+                      >
+                        Overwrite All Entries
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setPendingOverwriteCount(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {pendingClearConfirm ? (
+              <div className="rounded border border-red-200 bg-red-50 p-3 text-xs text-red-950">
+                <p className="font-semibold">
+                  Clear all attendance entries including manual edits?
+                </p>
+                <p className="mt-1 text-red-800">
+                  This will reset all generated and manually edited attendance times in this
+                  custom DTR back to blank.
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="bg-red-700 hover:bg-red-800"
+                    onClick={handleRequestClearAttendance}
+                  >
+                    Yes, Clear All Attendance
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setPendingClearConfirm(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </FilterPanel>
 
@@ -934,8 +1619,8 @@ export function CustomDtrPage() {
           <EmptyState
             icon={CalendarDays}
             badge={<Badge variant="neutral">No Custom Rows Yet</Badge>}
-            title="Configure a date range to generate attendance rows"
-            description="Enter the employee name, choose Start Date and End Date, and click Generate Attendance Rows to begin entering daily times."
+            title="Configure a date range to create a custom DTR"
+            description="Enter the employee details and date range, then choose Manual Entry to generate blank rows or Automatic Generation to populate working days from a schedule."
           />
         ) : (
           <>
@@ -985,16 +1670,33 @@ export function CustomDtrPage() {
               <CardHeader className="pb-3">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                   <div>
-                    <CardTitle>
-                      Editable Attendance Schedule ({filteredRows.length} day(s))
-                    </CardTitle>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CardTitle>
+                        Editable Attendance Table ({filteredRows.length} day(s))
+                      </CardTitle>
+                      <Badge variant={activeRecord.generationMode === 'automatic' ? 'warning' : 'neutral'}>
+                        {activeRecord.generationMode === 'automatic'
+                          ? 'Schedule-Based + Editable'
+                          : 'Manual Entry'}
+                      </Badge>
+                    </div>
                     <CardDescription>
-                      Leave unlogged days or weekends blank. Worked hours and validation statuses
-                      update automatically as you edit.
+                      Edit any date directly or leave non-working days blank. Worked hours and
+                      validation statuses recalculate automatically.
                     </CardDescription>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {activeRecord.rows.some((r) => r.status !== 'empty' || r.remarks.trim()) ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={handleRequestClearAttendance}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
+                        Clear All
+                      </Button>
+                    ) : null}
                     <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
                       <input
                         type="checkbox"
@@ -1094,12 +1796,28 @@ export function CustomDtrPage() {
                             {row.date}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap">
-                            <span className="text-slate-800">{row.weekday}</span>
-                            {row.isWeekend ? (
-                              <span className="ml-1.5 rounded bg-slate-200/80 px-1 py-0.5 text-[10px] text-slate-600">
-                                Weekend
-                              </span>
-                            ) : null}
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="text-slate-800">{row.weekday}</span>
+                              {row.isWeekend ? (
+                                <span className="rounded bg-slate-200/80 px-1 py-0.5 text-[10px] text-slate-600">
+                                  Weekend
+                                </span>
+                              ) : null}
+                              {(activeRecord.autoSchedule?.excludedDates ?? []).includes(row.date) ? (
+                                <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-800">
+                                  Holiday
+                                </span>
+                              ) : null}
+                              {row.entrySource === 'auto' && !row.isManuallyEdited ? (
+                                <span className="rounded bg-blue-50 px-1 py-0.5 text-[10px] text-blue-700">
+                                  Auto
+                                </span>
+                              ) : row.isManuallyEdited ? (
+                                <span className="rounded bg-emerald-50 px-1 py-0.5 text-[10px] text-emerald-700">
+                                  Manual
+                                </span>
+                              ) : null}
+                            </div>
                           </td>
                           <td className="px-2 py-1.5">
                             <input

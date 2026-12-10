@@ -1,4 +1,7 @@
 import {
+  applyAutomaticAttendance,
+  clearCustomDtrRows,
+  DEFAULT_CUSTOM_AUTO_SCHEDULE,
   evaluateCustomDtrRow,
   recalculateCustomDtrRecord,
 } from '../../features/custom-dtr/customDtrProcessing.ts'
@@ -19,6 +22,7 @@ import type {
   AttendanceTransformationConfig,
   ColumnMapping,
   CscSlotOverrides,
+  CustomDtrAutoSchedule,
   CustomDtrDayEntry,
   CustomDtrRecord,
   DtrPaperSize,
@@ -139,6 +143,18 @@ export type AppAction =
       payload: { recordId: string; date: string }
     }
   | {
+      type: 'CLEAR_ALL_CUSTOM_DTR_ROWS'
+      payload: { recordId: string }
+    }
+  | {
+      type: 'APPLY_AUTOMATIC_CUSTOM_DTR'
+      payload: {
+        recordId: string
+        autoSchedule: CustomDtrAutoSchedule
+        preserveManualEdits: boolean
+      }
+    }
+  | {
       type: 'UPDATE_CUSTOM_DTR_OPTIONS'
       payload: {
         recordId: string
@@ -147,8 +163,11 @@ export type AppAction =
             CustomDtrRecord,
             | 'employeeName'
             | 'employeeCode'
+            | 'position'
             | 'department'
             | 'linkedEmployeeId'
+            | 'generationMode'
+            | 'autoSchedule'
             | 'format'
             | 'lunchBreakEnabled'
             | 'lunchStart'
@@ -599,7 +618,17 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
           ...record,
           updatedAt: now,
           rows: record.rows.map((row) =>
-            row.date === date ? evaluateCustomDtrRow({ ...row, ...updates }, options) : row,
+            row.date === date
+              ? evaluateCustomDtrRow(
+                  {
+                    ...row,
+                    ...updates,
+                    entrySource: 'manual',
+                    isManuallyEdited: true,
+                  },
+                  options,
+                )
+              : row,
           ),
         }
       })
@@ -636,11 +665,66 @@ export function appStateReducer(state: AppState, action: AppAction): AppState {
                     pmArrival: '',
                     pmDeparture: '',
                     remarks: '',
+                    entrySource: 'blank',
+                    isManuallyEdited: false,
                   },
                   options,
                 )
               : row,
           ),
+        }
+      })
+      return {
+        ...state,
+        customDtrRecords: nextRecords,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
+    }
+
+    case 'CLEAR_ALL_CUSTOM_DTR_ROWS': {
+      const { recordId } = action.payload
+      const nextRecords = state.customDtrRecords.map((record) =>
+        record.id === recordId
+          ? {
+              ...record,
+              updatedAt: now,
+              rows: clearCustomDtrRows(record.rows),
+            }
+          : record,
+      )
+      return {
+        ...state,
+        customDtrRecords: nextRecords,
+        sessionMeta: {
+          ...state.sessionMeta,
+          lastUpdatedAt: now,
+        },
+      }
+    }
+
+    case 'APPLY_AUTOMATIC_CUSTOM_DTR': {
+      const { recordId, autoSchedule, preserveManualEdits } = action.payload
+      const nextRecords = state.customDtrRecords.map((record) => {
+        if (record.id !== recordId) return record
+        return {
+          ...record,
+          generationMode: 'automatic' as const,
+          autoSchedule: {
+            ...DEFAULT_CUSTOM_AUTO_SCHEDULE,
+            ...autoSchedule,
+          },
+          updatedAt: now,
+          rows: applyAutomaticAttendance(record.rows, {
+            format: record.format,
+            lunchBreakEnabled: record.lunchBreakEnabled,
+            lunchStart: record.lunchStart,
+            lunchEnd: record.lunchEnd,
+            autoSchedule,
+            preserveManualEdits,
+          }),
         }
       })
       return {

@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  applyAutomaticAttendance,
   buildCustomDtrDocuments,
+  buildCustomDtrEmployee,
   clampDateToMonth,
   computeCustomDtrSummary,
+  countManuallyEditedRows,
+  DEFAULT_CUSTOM_AUTO_SCHEDULE,
   evaluateCustomDtrRow,
   extractMonthsInRange,
   generateCustomDtrRows,
+  validateCustomAutoSchedule,
   validateCustomDateRange,
 } from '../src/features/custom-dtr/customDtrProcessing.ts';
 import {
@@ -407,4 +412,238 @@ test('appStateReducer manages custom DTR records in memory independently from Ex
   state = appStateReducer(state, { type: 'CLEAR_SESSION' });
   assert.equal(state.customDtrRecords.length, 0);
   assert.equal(state.activeCustomDtrId, null);
+});
+
+test('validateCustomAutoSchedule checks working days, expected time order, and lunch/shift overlaps', () => {
+  const validSimple = validateCustomAutoSchedule(
+    'simple',
+    {
+      ...DEFAULT_CUSTOM_AUTO_SCHEDULE,
+      simpleTimeIn: '07:00',
+      simpleTimeOut: '17:00',
+      workingDays: [1, 2, 3, 4, 5],
+    },
+    true,
+    '12:00',
+    '13:00',
+  );
+  assert.equal(validSimple.valid, true);
+
+  const noWorkingDays = validateCustomAutoSchedule(
+    'simple',
+    { ...DEFAULT_CUSTOM_AUTO_SCHEDULE, workingDays: [] },
+    true,
+    '12:00',
+    '13:00',
+  );
+  assert.equal(noWorkingDays.valid, false);
+
+  const invalidFullDayOverlap = validateCustomAutoSchedule(
+    'full_day',
+    {
+      ...DEFAULT_CUSTOM_AUTO_SCHEDULE,
+      amArrival: '08:00',
+      amDeparture: '13:30',
+      pmArrival: '13:00',
+      pmDeparture: '17:00',
+    },
+    false,
+    '',
+    '',
+  );
+  assert.equal(invalidFullDayOverlap.valid, false);
+});
+
+test('applyAutomaticAttendance populates schedule-based entries excluding weekends & holidays and respects manual edit preservation', () => {
+  const baseRows = generateCustomDtrRows('2026-09-05', '2026-09-11', [], {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+  });
+
+  const schedule = {
+    ...DEFAULT_CUSTOM_AUTO_SCHEDULE,
+    simpleTimeIn: '07:00',
+    simpleTimeOut: '17:00',
+    workingDays: [1, 2, 3, 4, 5],
+    excludedDates: ['2026-09-09'], // Wednesday excluded as holiday
+  };
+
+  // With lunch deduction (12:00-13:00): 7:00 AM - 5:00 PM => 9 hrs
+  const autoWithLunch = applyAutomaticAttendance(baseRows, {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    autoSchedule: schedule,
+    preserveManualEdits: false,
+  });
+
+  // Sat (Sep 5) and Sun (Sep 6) remain blank
+  assert.equal(autoWithLunch.find((r) => r.date === '2026-09-05')?.status, 'empty');
+  assert.equal(autoWithLunch.find((r) => r.date === '2026-09-06')?.status, 'empty');
+  // Mon (Sep 7) & Tue (Sep 8) auto-populated
+  const mon = autoWithLunch.find((r) => r.date === '2026-09-07');
+  assert.ok(mon);
+  assert.equal(mon.amArrival, '07:00');
+  assert.equal(mon.amDeparture, '');
+  assert.equal(mon.pmArrival, '');
+  assert.equal(mon.pmDeparture, '17:00');
+  assert.equal(mon.workedHours, 9);
+  assert.equal(mon.entrySource, 'auto');
+  assert.equal(mon.isManuallyEdited, false);
+  // Wed (Sep 9) holiday stays blank
+  assert.equal(autoWithLunch.find((r) => r.date === '2026-09-09')?.status, 'empty');
+
+  // With No Lunch Break: 7:00 AM - 5:00 PM => 10 hrs
+  const autoNoLunch = applyAutomaticAttendance(baseRows, {
+    format: 'simple',
+    lunchBreakEnabled: false,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    autoSchedule: schedule,
+    preserveManualEdits: false,
+  });
+  assert.equal(autoNoLunch.find((r) => r.date === '2026-09-07')?.workedHours, 10);
+
+  // Full Day automatic generation populates all 4 slots cleanly
+  const autoFullDay = applyAutomaticAttendance(baseRows, {
+    format: 'full_day',
+    lunchBreakEnabled: false,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    autoSchedule: {
+      ...schedule,
+      amArrival: '08:00',
+      amDeparture: '12:00',
+      pmArrival: '13:00',
+      pmDeparture: '17:00',
+    },
+    preserveManualEdits: false,
+  });
+  const monFull = autoFullDay.find((r) => r.date === '2026-09-07');
+  assert.equal(monFull?.amArrival, '08:00');
+  assert.equal(monFull?.amDeparture, '12:00');
+  assert.equal(monFull?.pmArrival, '13:00');
+  assert.equal(monFull?.pmDeparture, '17:00');
+  assert.equal(monFull?.workedHours, 8);
+
+  // Manually edit Tuesday (Sep 8) then regenerate with preserveManualEdits: true vs false
+  const withManualEdit = autoWithLunch.map((row) =>
+    row.date === '2026-09-08'
+      ? evaluateCustomDtrRow(
+          {
+            ...row,
+            amArrival: '08:30',
+            pmDeparture: '16:30',
+            remarks: 'Modified manually',
+            entrySource: 'manual',
+            isManuallyEdited: true,
+          },
+          {
+            format: 'simple',
+            lunchBreakEnabled: true,
+            lunchStart: '12:00',
+            lunchEnd: '13:00',
+          },
+        )
+      : row,
+  );
+  assert.equal(countManuallyEditedRows(withManualEdit), 1);
+
+  const preservedRegen = applyAutomaticAttendance(withManualEdit, {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    autoSchedule: { ...schedule, simpleTimeIn: '08:00', simpleTimeOut: '17:00' },
+    preserveManualEdits: true,
+  });
+  // Unedited Monday picks up new 08:00-17:00 (8 hrs), edited Tuesday keeps 08:30-16:30 (7 hrs)
+  assert.equal(preservedRegen.find((r) => r.date === '2026-09-07')?.workedHours, 8);
+  assert.equal(preservedRegen.find((r) => r.date === '2026-09-08')?.amArrival, '08:30');
+  assert.equal(preservedRegen.find((r) => r.date === '2026-09-08')?.workedHours, 7);
+  assert.equal(preservedRegen.find((r) => r.date === '2026-09-08')?.isManuallyEdited, true);
+
+  const overwrittenRegen = applyAutomaticAttendance(withManualEdit, {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    autoSchedule: { ...schedule, simpleTimeIn: '08:00', simpleTimeOut: '17:00' },
+    preserveManualEdits: false,
+  });
+  assert.equal(overwrittenRegen.find((r) => r.date === '2026-09-08')?.amArrival, '08:00');
+  assert.equal(overwrittenRegen.find((r) => r.date === '2026-09-08')?.isManuallyEdited, false);
+});
+
+test('appStateReducer APPLY_AUTOMATIC_CUSTOM_DTR and CLEAR_ALL_CUSTOM_DTR_ROWS update automatic schedules and employee metadata in memory', () => {
+  const rows = generateCustomDtrRows('2026-09-07', '2026-09-08', [], {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+  });
+  const record: CustomDtrRecord = {
+    id: 'custom-auto-1',
+    employeeName: 'Bautista, Elena D.',
+    position: 'Project Assistant',
+    department: 'DOST-TBI',
+    startDate: '2026-09-07',
+    endDate: '2026-09-08',
+    generationMode: 'manual',
+    autoSchedule: DEFAULT_CUSTOM_AUTO_SCHEDULE,
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    rows,
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
+  };
+
+  const emp = buildCustomDtrEmployee(record);
+  assert.equal(emp.position, 'Project Assistant');
+  assert.equal(emp.department, 'DOST-TBI');
+
+  let state = createInitialAppState();
+  state = appStateReducer(state, { type: 'UPSERT_CUSTOM_DTR_RECORD', payload: record });
+
+  state = appStateReducer(state, {
+    type: 'UPDATE_CUSTOM_DTR_ROW',
+    payload: {
+      recordId: 'custom-auto-1',
+      date: '2026-09-07',
+      updates: { amArrival: '09:00', pmDeparture: '17:00' },
+    },
+  });
+  assert.equal(state.customDtrRecords[0].rows[0].isManuallyEdited, true);
+  assert.equal(state.customDtrRecords[0].rows[0].entrySource, 'manual');
+
+  state = appStateReducer(state, {
+    type: 'APPLY_AUTOMATIC_CUSTOM_DTR',
+    payload: {
+      recordId: 'custom-auto-1',
+      autoSchedule: {
+        ...DEFAULT_CUSTOM_AUTO_SCHEDULE,
+        simpleTimeIn: '07:00',
+        simpleTimeOut: '17:00',
+      },
+      preserveManualEdits: true,
+    },
+  });
+  assert.equal(state.customDtrRecords[0].generationMode, 'automatic');
+  // Sep 7 kept manual edit (09:00-17:00 -> 7h with lunch); Sep 8 auto-filled (07:00-17:00 -> 9h with lunch)
+  assert.equal(state.customDtrRecords[0].rows[0].workedHours, 7);
+  assert.equal(state.customDtrRecords[0].rows[1].workedHours, 9);
+  assert.equal(state.customDtrRecords[0].rows[1].entrySource, 'auto');
+
+  state = appStateReducer(state, {
+    type: 'CLEAR_ALL_CUSTOM_DTR_ROWS',
+    payload: { recordId: 'custom-auto-1' },
+  });
+  assert.equal(state.customDtrRecords[0].rows[0].status, 'empty');
+  assert.equal(state.customDtrRecords[0].rows[1].status, 'empty');
+  assert.equal(state.customDtrRecords[0].rows[0].isManuallyEdited, false);
 });

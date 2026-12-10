@@ -283,6 +283,23 @@ export type DtrPaperSize = 'a4' | 'short' | 'long'
 
 export type CustomDtrRowStatus = 'empty' | 'complete' | 'incomplete' | 'invalid'
 
+export type CustomDtrGenerationMode = 'manual' | 'automatic'
+
+export type CustomDtrEntrySource = 'blank' | 'manual' | 'auto'
+
+export interface CustomDtrAutoSchedule {
+  simpleTimeIn: string
+  simpleTimeOut: string
+  amArrival: string
+  amDeparture: string
+  pmArrival: string
+  pmDeparture: string
+  /** Calendar days of week where 0 = Sun, 1 = Mon ... 6 = Sat */
+  workingDays: number[]
+  /** ISO YYYY-MM-DD holiday/non-working dates excluded from auto-population */
+  excludedDates: string[]
+}
+
 export interface CustomDtrDayEntry {
   date: string // ISO YYYY-MM-DD
   year: number
@@ -298,6 +315,8 @@ export interface CustomDtrDayEntry {
   workedHours: number | null
   status: CustomDtrRowStatus
   issues: string[]
+  entrySource?: CustomDtrEntrySource
+  isManuallyEdited?: boolean
 }
 
 export interface CustomDtrRecord {
@@ -305,9 +324,12 @@ export interface CustomDtrRecord {
   linkedEmployeeId?: string
   employeeName: string
   employeeCode?: string
+  position?: string
   department?: string
   startDate: string
   endDate: string
+  generationMode?: CustomDtrGenerationMode
+  autoSchedule?: CustomDtrAutoSchedule
   format: DtrDisplayFormat
   lunchBreakEnabled: boolean
   lunchStart: string
