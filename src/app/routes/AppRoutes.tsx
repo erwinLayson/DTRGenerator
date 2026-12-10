@@ -1,13 +1,10 @@
-import { Link, Route, Routes } from 'react-router-dom'
+import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import { Button, EmptyState } from '../../components/ui/index.ts'
-import { AttendanceRecordsPage } from '../../features/attendance/AttendanceRecordsPage.tsx'
 import { SettingsPage } from '../../features/attendance/SettingsPage.tsx'
-import { CustomDtrPage } from '../../features/custom-dtr/CustomDtrPage.tsx'
 import { DashboardPage } from '../../features/dashboard/DashboardPage.tsx'
-import { DtrPreviewPage } from '../../features/dtr/DtrPreviewPage.tsx'
-import { EmployeesPage } from '../../features/employees/EmployeesPage.tsx'
-import { ImportedDataPage } from '../../features/excel-import/ImportedDataPage.tsx'
-import { UploadExcelPage } from '../../features/excel-import/UploadExcelPage.tsx'
+import { DtrWorkspacePage } from '../../features/dtr/DtrWorkspacePage.tsx'
+import { EmployeesAttendancePage } from '../../features/employees/EmployeesAttendancePage.tsx'
+import { ImportWorkspacePage } from '../../features/excel-import/ImportWorkspacePage.tsx'
 import { FileQuestion } from 'lucide-react'
 
 function NotFoundPage() {
@@ -29,13 +26,15 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<DashboardPage />} />
-      <Route path="/upload" element={<UploadExcelPage />} />
-      <Route path="/imported-data" element={<ImportedDataPage />} />
-      <Route path="/employees" element={<EmployeesPage />} />
-      <Route path="/attendance" element={<AttendanceRecordsPage />} />
-      <Route path="/custom-dtr" element={<CustomDtrPage />} />
-      <Route path="/dtr-preview" element={<DtrPreviewPage />} />
+      <Route path="/import" element={<ImportWorkspacePage />} />
+      <Route path="/attendance" element={<EmployeesAttendancePage />} />
+      <Route path="/dtr" element={<DtrWorkspacePage />} />
       <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/upload" element={<Navigate to="/import?upload=1" replace />} />
+      <Route path="/imported-data" element={<Navigate to="/import" replace />} />
+      <Route path="/employees" element={<Navigate to="/attendance" replace />} />
+      <Route path="/custom-dtr" element={<Navigate to="/dtr?mode=custom" replace />} />
+      <Route path="/dtr-preview" element={<Navigate to="/dtr?mode=imported" replace />} />
       <Route path="*" element={<NotFoundPage />} />
     </Routes>
   )

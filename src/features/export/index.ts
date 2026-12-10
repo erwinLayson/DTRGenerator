@@ -1,4 +1,6 @@
 export { CscForm48PdfDocument, CscForm48PdfSheetContent } from './CscForm48PdfDocument.tsx'
+export { DtrOutputPanel, type DtrOutputPanelProps, type DtrPdfOutputController } from './DtrOutputPanel.tsx'
+export { useDtrPdfOutput, type PdfDownloadRequest, type UseDtrPdfOutputOptions } from './useDtrPdfOutput.ts'
 export {
   buildBatchDtrPdfFileName,
   createTrackedPdfObjectUrl,

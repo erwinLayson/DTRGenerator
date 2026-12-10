@@ -2,6 +2,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  CalendarPlus,
   CheckCircle2,
   Clock,
   FileSpreadsheet,
@@ -51,38 +52,41 @@ export function DashboardPage() {
   const workflowSteps = [
     {
       step: '1',
-      title: 'Upload Excel Workbook',
-      description: 'Import .xlsx or .xls attendance logs directly into temporary browser memory.',
-      to: '/upload',
-      completed: state.workbooks.length > 0,
+      title: 'Import & Inspect Workbook Data',
+      description:
+        'Upload .xlsx or .xls files locally, verify worksheet mappings, and review flagged rows.',
+      to: '/import',
+      completed: state.workbooks.length > 0 && totalImportedCount > 0,
       statusLabel:
-        state.workbooks.length > 0 ? `${state.workbooks.length} file(s) loaded` : 'Pending',
+        state.workbooks.length > 0
+          ? `${state.workbooks.length} file(s) · ${totalImportedCount} row(s)`
+          : 'Pending',
     },
     {
       step: '2',
-      title: 'Inspect Worksheets & Employee Mapping',
-      description: 'Verify Work, TimeSheet, and Schedule sheets and review flagged import rows.',
-      to: '/imported-data',
-      completed: totalImportedCount > 0,
-      statusLabel:
-        totalImportedCount > 0 ? `${totalImportedCount} row(s) parsed` : 'Waiting for file',
-    },
-    {
-      step: '3',
-      title: 'Review Employees & Attendance',
-      description: 'Filter by employee and month, fix incomplete punches, and apply lunch rules.',
+      title: 'Manage Employees & Attendance',
+      description:
+        'Filter by employee and month, fix incomplete punches, and apply display format rules.',
       to: '/attendance',
       completed: totalAttendanceCount > 0,
       statusLabel:
         totalAttendanceCount > 0 ? `${totalAttendanceCount} logged day(s)` : 'Not processed',
     },
     {
-      step: '4',
-      title: 'Generate CSC Form 48 DTR',
-      description: 'Select Single (1 × 1) or Side-by-Side (1 × 2) layout, print, or export PDF.',
-      to: '/dtr-preview',
-      completed: state.employees.length > 0 && totalAttendanceCount > 0,
-      statusLabel: state.selectedEmployeeId ? 'Ready to generate' : 'Select employee',
+      step: '3',
+      title: 'Generate CSC Form 48 DTR (Imported or Custom)',
+      description:
+        'Preview, print, or export Single (1 × 1) or Side-by-Side (1 × 2) PDFs—or create a custom DTR without Excel.',
+      to: '/dtr',
+      completed:
+        (state.employees.length > 0 && totalAttendanceCount > 0) ||
+        state.customDtrRecords.length > 0,
+      statusLabel:
+        state.customDtrRecords.length > 0
+          ? `${state.customDtrRecords.length} custom DTR(s)`
+          : state.selectedEmployeeId
+            ? 'Ready to generate'
+            : 'Ready for Excel or Custom',
     },
   ]
 
@@ -90,21 +94,28 @@ export function DashboardPage() {
     <PageLayout>
       <PageHeader
         title="Dashboard"
-        description="Convert Excel attendance exports into Civil Service Commission (CSC) Form No. 48 Daily Time Records locally in your browser."
+        description="Convert Excel attendance exports or custom schedules into Civil Service Commission (CSC) Form No. 48 Daily Time Records locally in your browser."
         actions={
           <>
-            {state.selectedEmployeeId ? (
-              <Link to="/dtr-preview">
+            {state.selectedEmployeeId || state.customDtrRecords.length > 0 ? (
+              <Link to="/dtr">
                 <Button variant="outline">
                   <FileText className="h-4 w-4" aria-hidden={true} />
-                  Open DTR Preview
+                  Open DTR Workspace
                 </Button>
               </Link>
-            ) : null}
-            <Link to="/upload">
+            ) : (
+              <Link to="/dtr?mode=custom">
+                <Button variant="outline">
+                  <CalendarPlus className="h-4 w-4" aria-hidden={true} />
+                  Create Custom DTR
+                </Button>
+              </Link>
+            )}
+            <Link to="/import">
               <Button variant="primary">
                 <Upload className="h-4 w-4" aria-hidden={true} />
-                Upload Excel File
+                Import Excel File
               </Button>
             </Link>
           </>
@@ -227,10 +238,10 @@ export function DashboardPage() {
                   </CardDescription>
                 </div>
                 <Link
-                  to={state.workbooks.length > 0 ? '/imported-data' : '/upload'}
+                  to="/import"
                   className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-900"
                 >
-                  {state.workbooks.length > 0 ? 'Inspect Data' : 'Upload File'}
+                  {state.workbooks.length > 0 ? 'Inspect Data' : 'Import File'}
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden={true} />
                 </Link>
               </div>

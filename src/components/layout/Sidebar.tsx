@@ -9,27 +9,18 @@ export interface SidebarProps {
   onNavigate?: () => void
 }
 
-const GROUP_ORDER: NavItem['group'][] = ['overview', 'data', 'output', 'system']
+const GROUP_ORDER: NavItem['group'][] = ['overview', 'data', 'output']
 
 export function Sidebar({ onRequestClearSession, onNavigate }: SidebarProps) {
   const { state, hasSessionData } = useAppState()
 
   const getCountForRoute = (path: string): number | null => {
     switch (path) {
-      case '/upload':
+      case '/import':
         return state.workbooks.length > 0 ? state.workbooks.length : null
-      case '/imported-data': {
-        const total = state.sourceAttendanceRecords.length + state.rawRows.length
-        return total > 0 ? total : null
-      }
-      case '/employees':
+      case '/attendance':
         return state.employees.length > 0 ? state.employees.length : null
-      case '/attendance': {
-        const logged = state.sourceAttendanceRecords.filter((r) => r.status !== 'empty').length
-        const total = logged + state.attendanceRecords.length
-        return total > 0 ? total : null
-      }
-      case '/custom-dtr':
+      case '/dtr':
         return state.customDtrRecords.length > 0 ? state.customDtrRecords.length : null
       default:
         return null

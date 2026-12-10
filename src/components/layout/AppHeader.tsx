@@ -67,7 +67,12 @@ export function AppHeader({
         </Badge>
 
         {hasSessionData ? (
-          <Button variant="outline" size="sm" onClick={onRequestClearSession}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onRequestClearSession}
+            className="lg:hidden"
+          >
             <Eraser className="h-3.5 w-3.5" aria-hidden={true} />
             <span className="hidden sm:inline">Clear Session</span>
           </Button>

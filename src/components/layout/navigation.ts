@@ -1,11 +1,8 @@
 import {
-  CalendarPlus,
-  Clock,
   FileSpreadsheet,
   FileText,
   LayoutDashboard,
   Settings,
-  Table2,
   Upload,
   Users,
   type LucideIcon,
@@ -15,7 +12,7 @@ export interface NavItem {
   to: string
   label: string
   icon: LucideIcon
-  group: 'overview' | 'data' | 'output' | 'system'
+  group: 'overview' | 'data' | 'output'
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -26,54 +23,35 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'overview',
   },
   {
-    to: '/upload',
-    label: 'Upload Excel',
+    to: '/import',
+    label: 'Import & Workbook Data',
     icon: Upload,
     group: 'data',
   },
   {
-    to: '/imported-data',
-    label: 'Imported Data',
-    icon: Table2,
-    group: 'data',
-  },
-  {
-    to: '/employees',
-    label: 'Employees',
+    to: '/attendance',
+    label: 'Employees & Attendance',
     icon: Users,
     group: 'data',
   },
   {
-    to: '/attendance',
-    label: 'Attendance Records',
-    icon: Clock,
-    group: 'data',
-  },
-  {
-    to: '/custom-dtr',
-    label: 'Create Custom DTR',
-    icon: CalendarPlus,
-    group: 'output',
-  },
-  {
-    to: '/dtr-preview',
-    label: 'DTR Preview',
+    to: '/dtr',
+    label: 'DTR Workspace',
     icon: FileText,
     group: 'output',
   },
   {
     to: '/settings',
-    label: 'Application Settings',
+    label: 'Schedule & Settings',
     icon: Settings,
-    group: 'system',
+    group: 'output',
   },
 ]
 
 export const NAV_GROUP_LABELS: Record<NavItem['group'], string> = {
   overview: 'Overview',
-  data: 'Import & Processing',
-  output: 'Document Output',
-  system: 'Configuration',
+  data: 'Data & Attendance',
+  output: 'Document & Rules',
 }
 
 export { FileSpreadsheet }

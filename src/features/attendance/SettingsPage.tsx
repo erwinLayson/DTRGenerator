@@ -1,5 +1,5 @@
 import { RotateCcw, Save } from 'lucide-react'
-import { useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import {
   AlertDialog,
   Button,
@@ -16,10 +16,9 @@ import {
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
-import { DTR_FORMAT_LABELS } from '../dtr/cscForm48.ts'
+import { DtrFormatControls } from '../dtr/DtrFormatControls.tsx'
 import type {
   AttendanceTransformationConfig,
-  DtrDisplayFormat,
   ScheduleConfig,
 } from '../../types/index.ts'
 import {
@@ -41,16 +40,9 @@ export function SettingsPage() {
   const [formatValues, setFormatValues] = useState<AttendanceTransformationConfig>(
     state.transformationConfig,
   )
-  const lastLunchRef = useRef({
-    lunchStart:
-      state.transformationConfig.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
-    lunchEnd: state.transformationConfig.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
-  })
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [validationDialogOpen, setValidationDialogOpen] = useState(false)
   const [resetDialogOpen, setResetDialogOpen] = useState(false)
-
-  const hasLunchBreak = Boolean(formatValues.lunchStart || formatValues.lunchEnd)
 
   const clearFieldError = (key: keyof FieldErrors) => {
     setFieldErrors((prev) => {
@@ -98,10 +90,6 @@ export function SettingsPage() {
     dispatch({ type: 'SET_TRANSFORMATION_CONFIG', payload: { ...DEFAULT_TRANSFORMATION_CONFIG } })
     setFormValues({ ...DEFAULT_SCHEDULE_CONFIG })
     setFormatValues({ ...DEFAULT_TRANSFORMATION_CONFIG })
-    lastLunchRef.current = {
-      lunchStart: DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
-      lunchEnd: DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
-    }
     setFieldErrors({})
     setValidationDialogOpen(false)
     setResetDialogOpen(false)
@@ -295,120 +283,29 @@ export function SettingsPage() {
                 Choose how a single Time In / Time Out is shown in the DTR preview and PDF.
               </CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="dtr-display-format" className="block text-xs font-medium text-slate-700">
-                    Format
-                  </label>
-                  <InfoTooltip
-                    label="About DTR Display Format"
-                    content="Simple maps Time In to AM Arrival and Time Out to PM Departure. Full Day populates AM & PM shifts."
-                  />
-                </div>
-                <select
-                  id="dtr-display-format"
-                  value={formatValues.mode}
-                  onChange={(e) =>
-                    setFormatValues((prev) => ({
-                      ...prev,
-                      mode: e.target.value as DtrDisplayFormat,
-                    }))
-                  }
-                  aria-invalid={Boolean(fieldErrors.mode)}
-                  className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                >
-                  {Object.entries(DTR_FORMAT_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-                <FormFieldError message={fieldErrors.mode} />
-              </div>
+            <CardContent className="space-y-4">
+              <DtrFormatControls
+                mode={formatValues.mode}
+                lunchBreakEnabled={Boolean(formatValues.lunchStart || formatValues.lunchEnd)}
+                lunchStart={formatValues.lunchStart}
+                lunchEnd={formatValues.lunchEnd}
+                modeError={fieldErrors.mode}
+                lunchStartError={fieldErrors.lunchStart}
+                lunchEndError={fieldErrors.lunchEnd}
+                onChange={(patch) => {
+                  if (patch.mode !== undefined) clearFieldError('mode')
+                  if (patch.lunchStart !== undefined) clearFieldError('lunchStart')
+                  if (patch.lunchEnd !== undefined) clearFieldError('lunchEnd')
+                  setFormatValues((prev) => ({
+                    ...prev,
+                    ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+                    ...(patch.lunchStart !== undefined ? { lunchStart: patch.lunchStart } : {}),
+                    ...(patch.lunchEnd !== undefined ? { lunchEnd: patch.lunchEnd } : {}),
+                  }))
+                }}
+              />
 
-              <label className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer sm:col-span-2">
-                <input
-                  type="checkbox"
-                  checked={hasLunchBreak}
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      setFormatValues((prev) => ({
-                        ...prev,
-                        lunchStart: lastLunchRef.current.lunchStart,
-                        lunchEnd: lastLunchRef.current.lunchEnd,
-                      }))
-                    } else {
-                      if (formatValues.lunchStart || formatValues.lunchEnd) {
-                        lastLunchRef.current = {
-                          lunchStart:
-                            formatValues.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
-                          lunchEnd:
-                            formatValues.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
-                        }
-                      }
-                      setFormatValues((prev) => ({
-                        ...prev,
-                        lunchStart: '',
-                        lunchEnd: '',
-                      }))
-                    }
-                  }}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-slate-900"
-                />
-                <span>
-                  <span className="block font-medium text-slate-900">
-                    Include lunch break (optional)
-                  </span>
-                  <span className="block text-xs text-slate-500">
-                    When unchecked, no lunch break is deducted from worked hours or undertime.
-                  </span>
-                </span>
-              </label>
-
-              <div>
-                <label htmlFor="lunch-start" className="block text-xs font-medium text-slate-700">
-                  Lunch Out (optional)
-                </label>
-                <input
-                  id="lunch-start"
-                  type="time"
-                  disabled={!hasLunchBreak}
-                  value={formatValues.lunchStart}
-                  onChange={(e) => {
-                    clearFieldError('lunchStart')
-                    const nextStart = e.target.value
-                    if (nextStart) lastLunchRef.current.lunchStart = nextStart
-                    setFormatValues((prev) => ({ ...prev, lunchStart: nextStart }))
-                  }}
-                  aria-invalid={Boolean(fieldErrors.lunchStart)}
-                  className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
-                />
-                <FormFieldError message={fieldErrors.lunchStart} />
-              </div>
-
-              <div>
-                <label htmlFor="lunch-end" className="block text-xs font-medium text-slate-700">
-                  Lunch In (optional)
-                </label>
-                <input
-                  id="lunch-end"
-                  type="time"
-                  disabled={!hasLunchBreak}
-                  value={formatValues.lunchEnd}
-                  onChange={(e) => {
-                    clearFieldError('lunchEnd')
-                    const nextEnd = e.target.value
-                    if (nextEnd) lastLunchRef.current.lunchEnd = nextEnd
-                    setFormatValues((prev) => ({ ...prev, lunchEnd: nextEnd }))
-                  }}
-                  aria-invalid={Boolean(fieldErrors.lunchEnd)}
-                  className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
-                />
-                <FormFieldError message={fieldErrors.lunchEnd} />
-              </div>
-
-              <p className="self-end text-xs leading-relaxed text-slate-600 sm:col-span-2">
+              <p className="text-xs leading-relaxed text-slate-600">
                 Lunch Out / In are optional boundaries used to split a single Time In / Time Out in
                 Full Day mode and deduct the lunch break from total worked hours and undertime.
                 When removed, the full shift duration counts toward total hours and undertime.

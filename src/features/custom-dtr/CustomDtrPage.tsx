@@ -17,8 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useReactToPrint } from 'react-to-print'
+import { useMemo, useState } from 'react'
 import {
   AlertDialog,
   Badge,
@@ -48,24 +47,20 @@ import type {
   CustomDtrGenerationMode,
   CustomDtrRecord,
   DtrDisplayFormat,
-  DtrPaperSize,
-  DtrPdfLayout,
 } from '../../types/index.ts'
 import { DEFAULT_TRANSFORMATION_CONFIG } from '../../utils/scheduleValidation.ts'
-import { CscForm48Sheet } from '../dtr/CscForm48Sheet.tsx'
+import { DtrFormatControls } from '../dtr/DtrFormatControls.tsx'
 import {
   buildDtrAllMonthsPdfFileName,
   buildDtrPdfFileName,
-  DTR_FORMAT_LABELS,
 } from '../dtr/cscForm48.ts'
 import {
   buildPdfLayoutPageSummary,
-  chunkDocumentsForPdfLayout,
-  createTrackedPdfObjectUrl,
   DTR_PAPER_SIZE_PRESETS,
   DTR_PDF_LAYOUT_PRESETS,
-  generateCscForm48PdfBlob,
+  DtrOutputPanel,
   triggerBlobDownload,
+  useDtrPdfOutput,
 } from '../export/index.ts'
 import {
   applyAutomaticAttendance,
@@ -108,7 +103,11 @@ function getDefaultDateRange(): { startDate: string; endDate: string } {
   }
 }
 
-export function CustomDtrPage() {
+export interface CustomDtrPageProps {
+  embedded?: boolean
+}
+
+export function CustomDtrPage({ embedded = false }: CustomDtrPageProps = {}) {
   const { state, dispatch } = useAppState()
   const { toast } = useToast()
 
@@ -157,9 +156,6 @@ export function CustomDtrPage() {
   const [pendingDeleteDialogOpen, setPendingDeleteDialogOpen] = useState(false)
   const [submittedValidation, setSubmittedValidation] = useState(false)
   const [validationAlertErrors, setValidationAlertErrors] = useState<string[]>([])
-  const [pdfErrorDialog, setPdfErrorDialog] = useState<{ title: string; message: string } | null>(
-    null,
-  )
 
   const [format, setFormat] = useState<DtrDisplayFormat>(
     activeRecord?.format ?? state.transformationConfig.mode,
@@ -177,15 +173,6 @@ export function CustomDtrPage() {
 
   const [monthFilter, setMonthFilter] = useState<string>('ALL')
   const [onlyLoggedOrFlagged, setOnlyLoggedOrFlagged] = useState(false)
-
-  const printRef = useRef<HTMLDivElement>(null)
-  const pdfPreviewDialogRef = useRef<HTMLDialogElement>(null)
-  const pdfPreviewUrlRef = useRef<string | null>(null)
-  const previewRequestSeqRef = useRef(0)
-
-  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false)
-  const [isPdfPreviewOpen, setIsPdfPreviewOpen] = useState(false)
-  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
 
   const rangeValidation = useMemo(
     () =>
@@ -526,120 +513,51 @@ export function CustomDtrPage() {
   const selectedLayoutPreset = DTR_PDF_LAYOUT_PRESETS[state.pdfLayout]
   const selectedPaperPreset = DTR_PAPER_SIZE_PRESETS[state.paperSize]
 
-  const sideBySidePages = useMemo(
-    () => chunkDocumentsForPdfLayout(customDocuments, 'side_by_side'),
-    [customDocuments],
-  )
-
   const pdfSummary = useMemo(
     () => buildPdfLayoutPageSummary(customDocuments, state.pdfLayout, state.paperSize),
     [customDocuments, state.pdfLayout, state.paperSize],
   )
 
-  useEffect(() => {
-    pdfPreviewUrlRef.current = pdfPreviewUrl
-  }, [pdfPreviewUrl])
-
-  useEffect(() => {
-    const dialog = pdfPreviewDialogRef.current
-    if (!dialog) return
-    if (isPdfPreviewOpen && !dialog.open) {
-      dialog.showModal()
-    } else if (!isPdfPreviewOpen && dialog.open) {
-      dialog.close()
-    }
-  }, [isPdfPreviewOpen])
-
-  const closePdfPreview = useCallback(() => {
-    setIsPdfPreviewOpen(false)
-    if (pdfPreviewUrlRef.current) {
-      dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrlRef.current })
-      pdfPreviewUrlRef.current = null
-      setPdfPreviewUrl(null)
-    }
-  }, [dispatch])
-
-  const renderPreviewBlob = useCallback(
-    async (
-      docs: typeof customDocuments,
-      layout: DtrPdfLayout,
-      paperSize: DtrPaperSize,
-    ) => {
-      if (docs.length === 0) return
-      const seq = ++previewRequestSeqRef.current
-      setIsGeneratingPdf(true)
-      try {
-        const blob = await generateCscForm48PdfBlob(docs, layout, paperSize)
-        if (seq !== previewRequestSeqRef.current) return
-        if (pdfPreviewUrlRef.current) {
-          dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrlRef.current })
-        }
-        const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
-          dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
-        )
-        pdfPreviewUrlRef.current = url
-        setPdfPreviewUrl(url)
-      } catch (error) {
-        if (seq !== previewRequestSeqRef.current) return
-        const msg = error instanceof Error ? error.message : 'Unable to generate PDF preview.'
-        toast.error('PDF preview failed', msg)
-        setPdfErrorDialog({ title: 'PDF preview failed', message: msg })
-      } finally {
-        if (seq === previewRequestSeqRef.current) {
-          setIsGeneratingPdf(false)
-        }
-      }
-    },
-    [dispatch, toast],
-  )
-
-  const handlePreviewPdf = () => {
-    if (customDocuments.length === 0) return
-    setIsPdfPreviewOpen(true)
-    void renderPreviewBlob(customDocuments, state.pdfLayout, state.paperSize)
-  }
-
-  const handleDownloadPdf = async () => {
-    if (!activeRecord || customDocuments.length === 0) return
-    setIsGeneratingPdf(true)
-    try {
-      const blob = await generateCscForm48PdfBlob(
-        customDocuments,
-        state.pdfLayout,
-        state.paperSize,
-      )
-      const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
-        dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
-      )
-      const fileName =
-        customDocuments.length === 1
-          ? buildDtrPdfFileName(
-              activeRecord.employeeName,
-              customDocuments[0].year,
-              customDocuments[0].month,
-            )
-          : buildDtrAllMonthsPdfFileName(activeRecord.employeeName)
-      triggerBlobDownload(url, fileName)
-      toast.success(
-        'Custom DTR PDF downloaded',
-        `Saved ${fileName} (${pdfSummary.pageCount} page(s) • ${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel}).`,
-      )
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Unable to generate PDF document.'
-      toast.error('PDF export failed', msg)
-      setPdfErrorDialog({ title: 'PDF export failed', message: msg })
-    } finally {
-      setIsGeneratingPdf(false)
-    }
-  }
-
-  const handlePrint = useReactToPrint({
-    contentRef: printRef,
-    pageStyle: `@page { size: ${selectedPaperPreset.cssPageSize}; margin: 10mm; }`,
-    documentTitle: activeRecord
+  const pdfOutput = useDtrPdfOutput({
+    previewDocuments: customDocuments,
+    printDocumentTitle: activeRecord
       ? buildDtrAllMonthsPdfFileName(activeRecord.employeeName).replace(/\.pdf$/i, '')
       : 'Custom_CSC_Form_48_DTR',
   })
+
+  const {
+    isGeneratingPdf,
+    isPdfPreviewOpen,
+    pdfPreviewUrl,
+    openPdfPreview,
+    downloadPdf,
+    handlePrint,
+  } = pdfOutput
+
+  const customPdfFileName = useMemo(() => {
+    if (!activeRecord || customDocuments.length === 0) return 'Custom_CSC_Form_48_DTR.pdf'
+    return customDocuments.length === 1
+      ? buildDtrPdfFileName(
+          activeRecord.employeeName,
+          customDocuments[0].year,
+          customDocuments[0].month,
+        )
+      : buildDtrAllMonthsPdfFileName(activeRecord.employeeName)
+  }, [activeRecord, customDocuments])
+
+  const handlePreviewPdf = () => {
+    openPdfPreview()
+  }
+
+  const handleDownloadPdf = () => {
+    if (!activeRecord || customDocuments.length === 0) return
+    void downloadPdf({
+      documents: customDocuments,
+      fileName: customPdfFileName,
+      toastTitle: 'Custom DTR PDF downloaded',
+      toastDescription: `Saved ${customPdfFileName} (${pdfSummary.pageCount} page(s) • ${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel}).`,
+    })
+  }
 
   const amDepartureDisabled =
     (activeRecord?.format ?? format) === 'simple' ||
@@ -650,54 +568,69 @@ export function CustomDtrPage() {
   const pmDepartureDisabled = (activeRecord?.format ?? format) === 'morning_only'
   const amArrivalDisabled = (activeRecord?.format ?? format) === 'afternoon_only'
 
-  return (
-    <PageLayout>
+  const headerActions = (
+    <>
+      {state.customDtrRecords.length > 0 ? (
+        <Button variant="outline" size="sm" onClick={handleStartNewDraft}>
+          <Plus className="h-3.5 w-3.5" aria-hidden={true} />
+          New Custom DTR
+        </Button>
+      ) : null}
+      {customDocuments.length > 0 ? (
+        <>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handlePreviewPdf}
+            disabled={isGeneratingPdf && !isPdfPreviewOpen}
+          >
+            <Eye className="h-3.5 w-3.5" aria-hidden={true} />
+            Preview PDF
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handlePrint()}
+            disabled={isGeneratingPdf}
+          >
+            <Printer className="h-3.5 w-3.5" aria-hidden={true} />
+            Print DTR
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => void handleDownloadPdf()}
+            disabled={isGeneratingPdf}
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden={true} />
+            {isGeneratingPdf ? 'Generating...' : 'Download PDF'}
+          </Button>
+        </>
+      ) : null}
+    </>
+  )
+
+  const content = (
+    <>
       <div className="no-print space-y-6">
-        <PageHeader
-          title="Create Custom DTR"
-          description="Create a CSC Form No. 48 Daily Time Record using Manual Attendance Entry or Automatic Schedule Generation without importing an Excel file."
-          actions={
-            <>
-              {state.customDtrRecords.length > 0 ? (
-                <Button variant="outline" size="sm" onClick={handleStartNewDraft}>
-                  <Plus className="h-3.5 w-3.5" aria-hidden={true} />
-                  New Custom DTR
-                </Button>
-              ) : null}
-              {customDocuments.length > 0 ? (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handlePreviewPdf}
-                    disabled={isGeneratingPdf && !isPdfPreviewOpen}
-                  >
-                    <Eye className="h-3.5 w-3.5" aria-hidden={true} />
-                    Preview PDF
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handlePrint()}
-                    disabled={isGeneratingPdf}
-                  >
-                    <Printer className="h-3.5 w-3.5" aria-hidden={true} />
-                    Print DTR
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={() => void handleDownloadPdf()}
-                    disabled={isGeneratingPdf}
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden={true} />
-                    {isGeneratingPdf ? 'Generating...' : 'Download PDF'}
-                  </Button>
-                </>
-              ) : null}
-            </>
-          }
-        />
+        {embedded ? (
+          state.customDtrRecords.length > 0 || customDocuments.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-slate-200 bg-white px-4 py-3">
+              <div className="text-xs text-slate-600">
+                {activeRecord
+                  ? `Editing custom DTR for ${activeRecord.employeeName || 'Untitled'} (${activeRecord.startDate} → ${activeRecord.endDate})`
+                  : 'Create a custom DTR record without importing Excel'}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">{headerActions}</div>
+            </div>
+          ) : null
+        ) : (
+          <PageHeader
+            title="Create Custom DTR"
+            description="Create a CSC Form No. 48 Daily Time Record using Manual Attendance Entry or Automatic Schedule Generation without importing an Excel file."
+            actions={headerActions}
+          />
+        )}
 
         {state.customDtrRecords.length > 1 ? (
           <FilterPanel title="Saved Custom DTR Records (In-Memory)">
@@ -740,15 +673,6 @@ export function CustomDtrPage() {
           details={validationAlertErrors}
           closeLabel="Review Fields"
           onClose={() => setValidationAlertErrors([])}
-        />
-
-        <AlertDialog
-          open={pdfErrorDialog !== null}
-          variant="error"
-          title={pdfErrorDialog?.title ?? 'PDF generation failed'}
-          description={pdfErrorDialog?.message ?? 'Unable to generate PDF document.'}
-          closeLabel="Close"
-          onClose={() => setPdfErrorDialog(null)}
         />
 
         <ConfirmDialog
@@ -1235,136 +1159,43 @@ export function CustomDtrPage() {
 
             {/* Format & Lunch Break Settings */}
             <div className="grid gap-3 border-t border-slate-200 pt-3.5 lg:grid-cols-12 lg:items-end">
-              <div className="lg:col-span-4">
-                <div className="flex items-center gap-1.5">
-                  <label
-                    htmlFor="custom-dtr-format"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    DTR Display Format
-                  </label>
-                  <InfoTooltip
-                    label="About DTR Display Format"
-                    content="Simple maps Time In to AM Arrival and Time Out to PM Departure with blank lunch columns. Full Day uses all 4 AM and PM slots."
-                  />
-                </div>
-                <select
-                  id="custom-dtr-format"
-                  value={format}
-                  onChange={(e) => {
-                    const nextFormat = e.target.value as DtrDisplayFormat
-                    setFormat(nextFormat)
+              <div className="lg:col-span-9">
+                <DtrFormatControls
+                  mode={format}
+                  lunchBreakEnabled={lunchBreakEnabled}
+                  lunchStart={lunchStart}
+                  lunchEnd={lunchEnd}
+                  lunchToggleStyle="no_lunch"
+                  onlyShowLunchInSimpleMode
+                  onChange={(patch) => {
+                    if (patch.mode !== undefined) setFormat(patch.mode)
+                    if (patch.lunchBreakEnabled !== undefined) {
+                      setLunchBreakEnabled(patch.lunchBreakEnabled)
+                    }
+                    if (patch.lunchStart !== undefined) setLunchStart(patch.lunchStart)
+                    if (patch.lunchEnd !== undefined) setLunchEnd(patch.lunchEnd)
                     if (activeRecord) {
                       dispatch({
                         type: 'UPDATE_CUSTOM_DTR_OPTIONS',
                         payload: {
                           recordId: activeRecord.id,
-                          updates: { format: nextFormat },
+                          updates: {
+                            ...(patch.mode !== undefined ? { format: patch.mode } : {}),
+                            ...(patch.lunchBreakEnabled !== undefined
+                              ? { lunchBreakEnabled: patch.lunchBreakEnabled }
+                              : {}),
+                            ...(patch.lunchStart !== undefined
+                              ? { lunchStart: patch.lunchStart }
+                              : {}),
+                            ...(patch.lunchEnd !== undefined
+                              ? { lunchEnd: patch.lunchEnd }
+                              : {}),
+                          },
                         },
                       })
                     }
                   }}
-                  className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                >
-                  {Object.entries(DTR_FORMAT_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="lg:col-span-5">
-                {format === 'simple' ? (
-                  <div className="flex flex-wrap items-end gap-2.5">
-                    <label className="inline-flex items-center gap-2 pb-2 text-xs text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={!lunchBreakEnabled}
-                        onChange={(e) => {
-                          const noLunch = e.target.checked
-                          const enabled = !noLunch
-                          setLunchBreakEnabled(enabled)
-                          if (activeRecord) {
-                            dispatch({
-                              type: 'UPDATE_CUSTOM_DTR_OPTIONS',
-                              payload: {
-                                recordId: activeRecord.id,
-                                updates: { lunchBreakEnabled: enabled },
-                              },
-                            })
-                          }
-                        }}
-                        className="h-4 w-4 rounded border-slate-300 accent-slate-900"
-                      />
-                      <span>No Lunch Break</span>
-                      <InfoTooltip
-                        label="About No Lunch Break"
-                        content="When checked, worked hours are calculated from Time In to Time Out without subtracting lunch break duration."
-                      />
-                    </label>
-                    <div className="w-24">
-                      <label
-                        htmlFor="custom-lunch-start"
-                        className="block text-[11px] font-medium text-slate-600"
-                      >
-                        Lunch Start
-                      </label>
-                      <input
-                        id="custom-lunch-start"
-                        type="time"
-                        disabled={!lunchBreakEnabled}
-                        value={lunchStart}
-                        onChange={(e) => {
-                          setLunchStart(e.target.value)
-                          if (activeRecord) {
-                            dispatch({
-                              type: 'UPDATE_CUSTOM_DTR_OPTIONS',
-                              payload: {
-                                recordId: activeRecord.id,
-                                updates: { lunchStart: e.target.value },
-                              },
-                            })
-                          }
-                        }}
-                        className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
-                      />
-                    </div>
-                    <div className="w-24">
-                      <label
-                        htmlFor="custom-lunch-end"
-                        className="block text-[11px] font-medium text-slate-600"
-                      >
-                        Lunch End
-                      </label>
-                      <input
-                        id="custom-lunch-end"
-                        type="time"
-                        disabled={!lunchBreakEnabled}
-                        value={lunchEnd}
-                        onChange={(e) => {
-                          setLunchEnd(e.target.value)
-                          if (activeRecord) {
-                            dispatch({
-                              type: 'UPDATE_CUSTOM_DTR_OPTIONS',
-                              payload: {
-                                recordId: activeRecord.id,
-                                updates: { lunchEnd: e.target.value },
-                              },
-                            })
-                          }
-                        }}
-                        className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <p className="pb-2 text-xs text-slate-500">
-                    {format === 'full_day'
-                      ? 'Morning (AM Arrival–Departure) and Afternoon (PM Arrival–Departure) durations are summed automatically.'
-                      : 'Only the selected shift slots are editable and included in worked hours.'}
-                  </p>
-                )}
+                />
               </div>
 
               {generationMode === 'manual' ? (
@@ -1986,241 +1817,36 @@ export function CustomDtrPage() {
               </CardContent>
             </ContentCard>
 
-            {/* 4. Output Layout Controls & Printable Preview */}
-            {customDocuments.length > 0 ? (
-              <FilterPanel
-                title="CSC Form No. 48 Output Options"
-                description="Choose how your monthly custom DTR sheets are arranged for print and PDF export."
-                actions={
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="outline" size="sm" onClick={handlePreviewPdf}>
-                      <Eye className="h-3.5 w-3.5" aria-hidden={true} />
-                      Preview PDF
-                    </Button>
-                    <Button variant="primary" size="sm" onClick={() => void handleDownloadPdf()}>
-                      <Download className="h-3.5 w-3.5" aria-hidden={true} />
-                      Download PDF
-                    </Button>
-                  </div>
-                }
-              >
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block text-xs">
-                    <span className="mb-1.5 inline-flex items-center gap-1.5 font-medium text-slate-700">
-                      <span>PDF Layout</span>
-                      <InfoTooltip
-                        label="About PDF Layout"
-                        content="Single (1 × 1) renders one DTR per page. Side-by-Side (1 × 2) pairs consecutive months side by side."
-                      />
-                    </span>
-                    <select
-                      value={state.pdfLayout}
-                      onChange={(e) => {
-                        const nextLayout = e.target.value as DtrPdfLayout
-                        dispatch({ type: 'SET_PDF_LAYOUT', payload: nextLayout })
-                        if (isPdfPreviewOpen) {
-                          void renderPreviewBlob(customDocuments, nextLayout, state.paperSize)
-                        }
-                      }}
-                      className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                    >
-                      {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
-                        <option key={preset.id} value={preset.id}>
-                          {preset.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="block text-xs">
-                    <span className="mb-1.5 inline-flex items-center gap-1.5 font-medium text-slate-700">
-                      <span>Paper Size</span>
-                      <InfoTooltip
-                        label="About Paper Size"
-                        content="Configures A4, Short (8.5×11), or Long (8.5×13) dimensions for print and PDF export."
-                      />
-                    </span>
-                    <select
-                      value={state.paperSize}
-                      onChange={(e) => {
-                        const nextPaper = e.target.value as DtrPaperSize
-                        dispatch({ type: 'SET_PAPER_SIZE', payload: nextPaper })
-                        if (isPdfPreviewOpen) {
-                          void renderPreviewBlob(customDocuments, state.pdfLayout, nextPaper)
-                        }
-                      }}
-                      className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-                    >
-                      {Object.values(DTR_PAPER_SIZE_PRESETS).map((paper) => (
-                        <option key={paper.id} value={paper.id}>
-                          {paper.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              </FilterPanel>
-            ) : null}
           </>
         )}
-
-        <dialog
-          ref={pdfPreviewDialogRef}
-          aria-label="Custom DTR PDF Preview"
-          {...({ closedby: 'any' } as Record<string, string>)}
-          onClose={closePdfPreview}
-          className="no-print m-auto h-[min(90vh,900px)] max-h-[90vh] w-[min(64rem,calc(100vw-2rem))] max-w-none rounded border border-slate-200 bg-white p-0 text-slate-900 shadow-xl"
-        >
-          <div className="flex h-full flex-col">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Custom DTR — CSC Form No. 48 PDF Preview
-                </h2>
-                <p className="text-xs text-slate-600">
-                  {activeRecord?.employeeName} — {customDocuments.length} month(s) ·{' '}
-                  {pdfSummary.pageCount} {pdfSummary.pageCount === 1 ? 'page' : 'pages'} (
-                  {selectedPaperPreset.shortLabel} · {selectedLayoutPreset.shortLabel})
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Preview PDF layout"
-                  value={state.pdfLayout}
-                  onChange={(e) => {
-                    const nextLayout = e.target.value as DtrPdfLayout
-                    dispatch({ type: 'SET_PDF_LAYOUT', payload: nextLayout })
-                    if (isPdfPreviewOpen) {
-                      void renderPreviewBlob(customDocuments, nextLayout, state.paperSize)
-                    }
-                  }}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                >
-                  {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Preview paper size"
-                  value={state.paperSize}
-                  onChange={(e) => {
-                    const nextPaper = e.target.value as DtrPaperSize
-                    dispatch({ type: 'SET_PAPER_SIZE', payload: nextPaper })
-                    if (isPdfPreviewOpen) {
-                      void renderPreviewBlob(customDocuments, state.pdfLayout, nextPaper)
-                    }
-                  }}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                >
-                  {Object.values(DTR_PAPER_SIZE_PRESETS).map((paper) => (
-                    <option key={paper.id} value={paper.id}>
-                      {paper.label}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={isGeneratingPdf || !pdfPreviewUrl}
-                  onClick={() => void handleDownloadPdf()}
-                >
-                  <Download className="h-3.5 w-3.5" aria-hidden={true} />
-                  Download PDF
-                </Button>
-                <button
-                  type="button"
-                  onClick={closePdfPreview}
-                  autoFocus
-                  aria-label="Close PDF preview"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
-                >
-                  <X className="h-4 w-4" aria-hidden={true} />
-                </button>
-              </div>
-            </div>
-            <div className="min-h-0 flex-1 bg-slate-100 p-3">
-              {isGeneratingPdf && !pdfPreviewUrl ? (
-                <div className="flex h-full items-center justify-center text-sm text-slate-600">
-                  Generating {selectedLayoutPreset.shortLabel} PDF preview…
-                </div>
-              ) : pdfPreviewUrl ? (
-                <iframe
-                  key={pdfPreviewUrl}
-                  title="Custom CSC Form No. 48 PDF Preview"
-                  src={pdfPreviewUrl}
-                  className="h-full w-full rounded border border-slate-200 bg-white"
-                />
-              ) : null}
-            </div>
-          </div>
-        </dialog>
       </div>
 
-      {/* 5. Generated CSC Form No. 48 Monthly Sheets */}
+      {/* 4. Output Layout Controls, Shared PDF Modal & Printable CSC Form No. 48 Monthly Sheets */}
       {customDocuments.length > 0 ? (
-        <section aria-label="Generated custom DTR sheets" className="space-y-3">
-          <div className="no-print">
-            <SectionHeader
-              title="Generated CSC Form No. 48 Sheets"
-              description={`Organized by month (${customDocuments.map((d) => d.monthLabel).join(', ')}).`}
-              actions={
-                <Badge variant="neutral">
-                  {selectedPaperPreset.shortLabel} • {selectedLayoutPreset.shortLabel}
-                </Badge>
-              }
-            />
-          </div>
-
-          <div className="overflow-x-auto rounded border border-slate-200 bg-slate-100/70 p-4 sm:p-6 print:overflow-visible print:border-0 print:bg-transparent print:p-0">
-            {state.pdfLayout === 'side_by_side' ? (
-              <div ref={printRef} className="space-y-6 print:space-y-0">
-                {sideBySidePages.map((pair, pageIndex) => (
-                  <div
-                    key={`custom-pair-${pageIndex}-${pair.map((d) => `${d.year}-${d.month}`).join('-')}`}
-                    className="csc-form-48-sheet mx-auto w-full max-w-[820px] rounded-sm border border-slate-300 bg-white p-4 shadow-sm print:w-full print:max-w-none print:rounded-none print:border-0 print:px-0.5 print:py-0 print:shadow-none"
-                  >
-                    <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-1 text-[11px] text-slate-500 print:hidden">
-                      <span>
-                        Page {pageIndex + 1} of {sideBySidePages.length} (
-                        {selectedPaperPreset.shortLabel} Portrait · 1 × 2)
-                      </span>
-                      <span>
-                        {pair.map((d) => d.monthLabel).join('  |  ')}
-                        {pair.length === 1 ? '  |  Blank' : ''}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 print:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] print:gap-3">
-                      <div className="min-w-0">
-                        <CscForm48Sheet document={pair[0]} variant="side_by_side" />
-                      </div>
-                      <div className="min-w-0">
-                        {pair[1] ? (
-                          <CscForm48Sheet document={pair[1]} variant="side_by_side" />
-                        ) : (
-                          <div className="hidden h-full min-h-[200px] rounded border border-dashed border-slate-200 bg-slate-50/50 md:flex md:items-center md:justify-center md:text-xs md:text-slate-400 print:hidden">
-                            Unused right-hand slot (blank on print/PDF)
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div ref={printRef} className="space-y-6 print:space-y-0">
-                {customDocuments.map((doc) => (
-                  <CscForm48Sheet
-                    key={`custom-single-${doc.year}-${doc.month}`}
-                    document={doc}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
+        <DtrOutputPanel
+          controller={pdfOutput}
+          singleViewDocuments={customDocuments}
+          sideBySideDocuments={customDocuments}
+          showLayoutControlsCard
+          layoutControlsTitle="CSC Form No. 48 Output Options"
+          layoutControlsDescription="Choose how your monthly custom DTR sheets are arranged for print and PDF export."
+          previewModalTitle="Custom DTR — CSC Form No. 48 PDF Preview"
+          previewDialogAriaLabel="Custom DTR PDF Preview"
+          previewModalSubtitle={`${activeRecord?.employeeName ?? ''} — ${customDocuments.length} month(s) · ${pdfSummary.pageCount} ${
+            pdfSummary.pageCount === 1 ? 'page' : 'pages'
+          } (${selectedPaperPreset.shortLabel} · ${selectedLayoutPreset.shortLabel})`}
+          sectionTitle="Generated CSC Form No. 48 Sheets"
+          sectionDescription={`Organized by month (${customDocuments.map((d) => d.monthLabel).join(', ')}).`}
+          onDownloadCurrent={handleDownloadPdf}
+          onDownloadFromPreviewModal={() => {
+            if (pdfPreviewUrl) {
+              triggerBlobDownload(pdfPreviewUrl, customPdfFileName)
+            }
+          }}
+        />
       ) : null}
-    </PageLayout>
+    </>
   )
+
+  return embedded ? <div className="space-y-6">{content}</div> : <PageLayout>{content}</PageLayout>
 }
