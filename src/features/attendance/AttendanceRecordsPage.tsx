@@ -18,14 +18,18 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  ConfirmDialog,
   ContentCard,
   DataTable,
   EmptyState,
   FilterPanel,
+  FormFieldError,
+  InfoTooltip,
   PageHeader,
   PageLayout,
   StatCard,
   StatusBadge,
+  Tooltip,
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
@@ -42,13 +46,14 @@ import {
   filterAttendanceByEmployeeAndMonth,
   getEffectiveWorkedHours,
   hasConfiguredLunch,
+  parseTimeMinutes,
 } from './attendanceProcessing.ts'
 
 type StatusFilter = 'all' | 'logged' | 'flagged' | 'empty'
 
 export function AttendanceRecordsPage() {
   const { state, dispatch } = useAppState()
-  const { showToast } = useToast()
+  const { toast } = useToast()
 
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('ALL')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('logged')
@@ -60,6 +65,8 @@ export function AttendanceRecordsPage() {
   const [editAmOut, setEditAmOut] = useState('')
   const [editPmIn, setEditPmIn] = useState('')
   const [editPmOut, setEditPmOut] = useState('')
+  const [rowEditError, setRowEditError] = useState<string | null>(null)
+  const [pendingResetRecord, setPendingResetRecord] = useState<AttendanceSourceRecord | null>(null)
   const lastLunchRef = useRef({
     lunchStart:
       state.transformationConfig.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart,
@@ -174,9 +181,46 @@ export function AttendanceRecordsPage() {
     setEditAmOut(rec.cscSlotOverrides?.amDeparture ?? '')
     setEditPmIn(rec.cscSlotOverrides?.pmArrival ?? '')
     setEditPmOut(rec.cscSlotOverrides?.pmDeparture ?? '')
+    setRowEditError(null)
   }
 
   const saveEditRow = (rec: AttendanceSourceRecord) => {
+    const tIn = editTimeIn.trim()
+    const tOut = editTimeOut.trim()
+    const inMin = tIn ? parseTimeMinutes(tIn) : null
+    const outMin = tOut ? parseTimeMinutes(tOut) : null
+
+    if (tIn && inMin === null) {
+      setRowEditError('Invalid Time In format (use HH:MM, e.g. 08:00).')
+      return
+    }
+    if (tOut && outMin === null) {
+      setRowEditError('Invalid Time Out format (use HH:MM, e.g. 17:00).')
+      return
+    }
+    if (inMin !== null && outMin !== null && outMin <= inMin) {
+      setRowEditError('Time Out must be later than Time In.')
+      return
+    }
+
+    const slotPairs: Array<[string, string, string]> = [
+      [editAmIn.trim(), editAmOut.trim(), 'AM'],
+      [editPmIn.trim(), editPmOut.trim(), 'PM'],
+    ]
+    for (const [sIn, sOut, label] of slotPairs) {
+      const sInMin = sIn ? parseTimeMinutes(sIn) : null
+      const sOutMin = sOut ? parseTimeMinutes(sOut) : null
+      if ((sIn && sInMin === null) || (sOut && sOutMin === null)) {
+        setRowEditError(`Invalid ${label} override time format (use HH:MM).`)
+        return
+      }
+      if (sInMin !== null && sOutMin !== null && sOutMin <= sInMin) {
+        setRowEditError(`${label} Departure override must be later than ${label} Arrival.`)
+        return
+      }
+    }
+
+    setRowEditError(null)
     const hasCscOverrides = Boolean(
       editAmIn.trim() || editAmOut.trim() || editPmIn.trim() || editPmOut.trim(),
     )
@@ -199,24 +243,27 @@ export function AttendanceRecordsPage() {
       },
     })
     setEditingRecordId(null)
-    showToast({
-      title: 'Attendance entry updated',
-      description: `Updated ${rec.date ?? rec.sourceDateRaw} while preserving original Excel source values.`,
-      variant: 'success',
-    })
+    toast.success(
+      'Attendance entry updated',
+      `Updated ${rec.date ?? rec.sourceDateRaw} while preserving original Excel source values.`,
+    )
   }
 
-  const resetEditRow = (rec: AttendanceSourceRecord) => {
+  const handleConfirmResetRow = () => {
+    if (!pendingResetRecord) return
     dispatch({
       type: 'UPDATE_SOURCE_ATTENDANCE_RECORD',
-      payload: { recordId: rec.id, resetToSource: true },
+      payload: { recordId: pendingResetRecord.id, resetToSource: true },
     })
-    if (editingRecordId === rec.id) setEditingRecordId(null)
-    showToast({
-      title: 'Restored original source values',
-      description: `Reverted manual changes for ${rec.date ?? rec.sourceDateRaw}.`,
-      variant: 'info',
-    })
+    if (editingRecordId === pendingResetRecord.id) {
+      setEditingRecordId(null)
+      setRowEditError(null)
+    }
+    toast.info(
+      'Restored original source values',
+      `Reverted manual edits for ${pendingResetRecord.date ?? pendingResetRecord.sourceDateRaw}.`,
+    )
+    setPendingResetRecord(null)
   }
 
   return (
@@ -362,9 +409,15 @@ export function AttendanceRecordsPage() {
         </CardHeader>
         <CardContent className="grid gap-4 px-4 py-3.5 lg:grid-cols-12 lg:items-end">
           <div className="lg:col-span-5">
-            <label htmlFor="csc-transform-mode" className="block text-xs font-medium text-slate-700">
-              Display Format
-            </label>
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="csc-transform-mode" className="block text-xs font-medium text-slate-700">
+                Display Format
+              </label>
+              <InfoTooltip
+                label="About Display Format"
+                content="Simple maps Time In to AM Arrival and Time Out to PM Departure. Full Day populates both AM and PM arrival/departure slots."
+              />
+            </div>
             <select
               id="csc-transform-mode"
               value={state.transformationConfig.mode}
@@ -469,9 +522,12 @@ export function AttendanceRecordsPage() {
                 }}
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-slate-900"
               />
-              <span>
-                Include lunch break (optional) — uncheck to count full shift hours without lunch
-                deduction.
+              <span className="inline-flex items-center gap-1.5">
+                <span>Include lunch break (optional)</span>
+                <InfoTooltip
+                  label="About Lunch Break Setting"
+                  content="When unchecked (No Lunch Break), worked hours are counted across the full shift without deducting lunch duration."
+                />
               </span>
             </label>
           </div>
@@ -624,6 +680,7 @@ export function AttendanceRecordsPage() {
                               onChange={(e) => setEditNote(e.target.value)}
                               className="rounded border border-slate-300 px-2 py-1 text-[11px]"
                             />
+                            <FormFieldError message={rowEditError} />
                           </div>
                         ) : activeIn || activeOut ? (
                           <span className="inline-flex items-center gap-1.5">
@@ -689,34 +746,44 @@ export function AttendanceRecordsPage() {
                               <Check className="h-3.5 w-3.5" aria-hidden={true} />
                               Save
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setEditingRecordId(null)}
-                            >
-                              <X className="h-3.5 w-3.5" aria-hidden={true} />
-                            </Button>
+                            <Tooltip content="Cancel editing without saving" align="end">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                aria-label="Cancel editing"
+                                onClick={() => {
+                                  setEditingRecordId(null)
+                                  setRowEditError(null)
+                                }}
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden={true} />
+                              </Button>
+                            </Tooltip>
                           </div>
                         ) : (
                           <div className="flex items-center gap-1">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              aria-label={`Edit attendance for ${rec.date ?? rec.sourceDateRaw}`}
-                              onClick={() => startEditRow(rec)}
-                            >
-                              <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
-                              Edit
-                            </Button>
-                            {rec.isManuallyEdited ? (
+                            <Tooltip content="Manually correct attendance punches">
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                aria-label={`Reset ${rec.date ?? rec.sourceDateRaw} to source`}
-                                onClick={() => resetEditRow(rec)}
+                                aria-label={`Edit attendance for ${rec.date ?? rec.sourceDateRaw}`}
+                                onClick={() => startEditRow(rec)}
                               >
-                                <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
+                                <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
+                                Edit
                               </Button>
+                            </Tooltip>
+                            {rec.isManuallyEdited ? (
+                              <Tooltip content="Discard manual edits and restore source Excel times" align="end">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  aria-label={`Reset ${rec.date ?? rec.sourceDateRaw} to source`}
+                                  onClick={() => setPendingResetRecord(rec)}
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" aria-hidden={true} />
+                                </Button>
+                              </Tooltip>
                             ) : null}
                           </div>
                         )}
@@ -729,6 +796,21 @@ export function AttendanceRecordsPage() {
           )}
         </CardContent>
       </ContentCard>
+
+      <ConfirmDialog
+        open={pendingResetRecord !== null}
+        title="Discard manual attendance edits?"
+        description={
+          pendingResetRecord
+            ? `Reverting ${pendingResetRecord.date ?? pendingResetRecord.sourceDateRaw} will discard your manual time adjustments and restore the original Excel punch times.`
+            : ''
+        }
+        confirmLabel="Discard Edits"
+        cancelLabel="Keep Changes"
+        destructive
+        onConfirm={handleConfirmResetRow}
+        onCancel={() => setPendingResetRecord(null)}
+      />
     </PageLayout>
   )
 }

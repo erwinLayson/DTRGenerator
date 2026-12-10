@@ -18,22 +18,25 @@ import {
   ContentCard,
   EmptyState,
   FilterPanel,
+  FormFieldError,
   PageHeader,
   PageLayout,
   StatusBadge,
+  Tooltip,
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
 
 export function EmployeesPage() {
   const { state, dispatch } = useAppState()
-  const { showToast } = useToast()
+  const { toast } = useToast()
   const navigate = useNavigate()
 
   const [query, setQuery] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editCode, setEditCode] = useState('')
+  const [nameError, setNameError] = useState<string | null>(null)
 
   const filteredEmployees = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -80,11 +83,16 @@ export function EmployeesPage() {
     setEditingId(id)
     setEditName(name)
     setEditCode(code)
+    setNameError(null)
   }
 
   const saveEdit = (id: string) => {
     const trimmedName = editName.trim()
-    if (!trimmedName) return
+    if (!trimmedName) {
+      setNameError('Employee name cannot be empty.')
+      return
+    }
+    setNameError(null)
     dispatch({
       type: 'UPDATE_EMPLOYEE',
       payload: {
@@ -96,11 +104,7 @@ export function EmployeesPage() {
       },
     })
     setEditingId(null)
-    showToast({
-      title: 'Employee details updated',
-      description: `Saved updated name "${trimmedName}" in browser memory.`,
-      variant: 'success',
-    })
+    toast.success('Employee information updated', `Saved updated name "${trimmedName}".`)
   }
 
   return (
@@ -177,9 +181,15 @@ export function EmployeesPage() {
                               id={`emp-name-${emp.id}`}
                               type="text"
                               value={editName}
-                              onChange={(e) => setEditName(e.target.value)}
+                              aria-invalid={Boolean(nameError)}
+                              aria-describedby={nameError ? `emp-name-err-${emp.id}` : undefined}
+                              onChange={(e) => {
+                                setEditName(e.target.value)
+                                if (nameError) setNameError(null)
+                              }}
                               className="mt-0.5 block w-full rounded border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900"
                             />
+                            <FormFieldError id={`emp-name-err-${emp.id}`} message={nameError} />
                           </div>
                           <div>
                             <label
@@ -204,7 +214,10 @@ export function EmployeesPage() {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => setEditingId(null)}
+                              onClick={() => {
+                                setEditingId(null)
+                                setNameError(null)
+                              }}
                             >
                               <X className="h-3.5 w-3.5" aria-hidden={true} />
                               Cancel
@@ -233,14 +246,16 @@ export function EmployeesPage() {
                     </div>
 
                     {!isEditing ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Edit ${emp.name}`}
-                        onClick={() => startEditing(emp.id, emp.name, emp.code)}
-                      >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
-                      </Button>
+                      <Tooltip content="Edit employee name or identifier" align="end">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Edit ${emp.name}`}
+                          onClick={() => startEditing(emp.id, emp.name, emp.code)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden={true} />
+                        </Button>
+                      </Tooltip>
                     ) : null}
                   </div>
                 </CardHeader>

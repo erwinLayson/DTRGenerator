@@ -20,22 +20,26 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useReactToPrint } from 'react-to-print'
 import {
+  AlertDialog,
   Badge,
   Button,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
+  ConfirmDialog,
   ContentCard,
   DataTable,
   EmptyState,
-  ErrorState,
   FilterPanel,
+  FormFieldError,
+  InfoTooltip,
   PageHeader,
   PageLayout,
   SectionHeader,
   StatCard,
   StatusBadge,
+  Tooltip,
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
@@ -106,7 +110,7 @@ function getDefaultDateRange(): { startDate: string; endDate: string } {
 
 export function CustomDtrPage() {
   const { state, dispatch } = useAppState()
-  const { showToast } = useToast()
+  const { toast } = useToast()
 
   const activeRecord = useMemo(
     () =>
@@ -150,6 +154,12 @@ export function CustomDtrPage() {
   )
   const [pendingOverwriteCount, setPendingOverwriteCount] = useState<number | null>(null)
   const [pendingClearConfirm, setPendingClearConfirm] = useState(false)
+  const [pendingDeleteDialogOpen, setPendingDeleteDialogOpen] = useState(false)
+  const [submittedValidation, setSubmittedValidation] = useState(false)
+  const [validationAlertErrors, setValidationAlertErrors] = useState<string[]>([])
+  const [pdfErrorDialog, setPdfErrorDialog] = useState<{ title: string; message: string } | null>(
+    null,
+  )
 
   const [format, setFormat] = useState<DtrDisplayFormat>(
     activeRecord?.format ?? state.transformationConfig.mode,
@@ -167,7 +177,6 @@ export function CustomDtrPage() {
 
   const [monthFilter, setMonthFilter] = useState<string>('ALL')
   const [onlyLoggedOrFlagged, setOnlyLoggedOrFlagged] = useState(false)
-  const [formErrors, setFormErrors] = useState<string[]>([])
 
   const printRef = useRef<HTMLDivElement>(null)
   const pdfPreviewDialogRef = useRef<HTMLDialogElement>(null)
@@ -213,7 +222,7 @@ export function CustomDtrPage() {
         setHolidayInput(nextDate)
       }
     }
-    setFormErrors([])
+    setValidationAlertErrors([])
     setPendingOverwriteCount(null)
   }
 
@@ -223,7 +232,7 @@ export function CustomDtrPage() {
       setEndYear(Number(nextDate.slice(0, 4)))
       setEndMonth(Number(nextDate.slice(5, 7)))
     }
-    setFormErrors([])
+    setValidationAlertErrors([])
     setPendingOverwriteCount(null)
   }
 
@@ -234,7 +243,7 @@ export function CustomDtrPage() {
       const currentDay = Number(startDate.slice(8, 10)) || 1
       setStartDate(clampDateToMonth(nextYear, nextMonth, currentDay))
     }
-    setFormErrors([])
+    setValidationAlertErrors([])
   }
 
   const syncEndMonthOrYear = (nextYear: number, nextMonth: number) => {
@@ -244,13 +253,13 @@ export function CustomDtrPage() {
       const currentDay = Number(endDate.slice(8, 10)) || 1
       setEndDate(clampDateToMonth(nextYear, nextMonth, currentDay))
     }
-    setFormErrors([])
+    setValidationAlertErrors([])
   }
 
   const updateAutoScheduleState = (patch: Partial<CustomDtrAutoSchedule>) => {
     const nextSchedule = { ...autoSchedule, ...patch }
     setAutoSchedule(nextSchedule)
-    setFormErrors([])
+    setValidationAlertErrors([])
     setPendingOverwriteCount(null)
     if (activeRecord) {
       dispatch({
@@ -283,18 +292,20 @@ export function CustomDtrPage() {
     setLunchStart(rec.lunchStart || DEFAULT_TRANSFORMATION_CONFIG.lunchStart)
     setLunchEnd(rec.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd)
     setMonthFilter('ALL')
-    setFormErrors([])
+    setSubmittedValidation(false)
+    setValidationAlertErrors([])
     setPendingOverwriteCount(null)
     setPendingClearConfirm(false)
   }
 
   const handleGenerateManualRows = () => {
+    setSubmittedValidation(true)
     if (!rangeValidation.valid) {
-      setFormErrors(rangeValidation.errors)
+      setValidationAlertErrors(rangeValidation.errors)
       return
     }
 
-    setFormErrors([])
+    setValidationAlertErrors([])
     setPendingOverwriteCount(null)
     setPendingClearConfirm(false)
     const now = Date.now()
@@ -332,11 +343,10 @@ export function CustomDtrPage() {
 
     dispatch({ type: 'UPSERT_CUSTOM_DTR_RECORD', payload: record })
     setMonthFilter('ALL')
-    showToast({
-      title: activeRecord ? 'Custom DTR range updated' : 'Manual DTR table generated',
-      description: `Prepared ${rows.length} blank/editable calendar day(s) from ${startDate} to ${endDate}.`,
-      variant: 'success',
-    })
+    toast.success(
+      activeRecord ? 'Custom DTR range updated' : 'Manual DTR table generated',
+      `Prepared ${rows.length} calendar day(s) from ${startDate} to ${endDate}.`,
+    )
   }
 
   const executeAutomaticGeneration = (preserveManualEdits: boolean) => {
@@ -387,26 +397,26 @@ export function CustomDtrPage() {
     setPendingClearConfirm(false)
 
     const filledCount = populatedRows.filter((row) => row.status !== 'empty').length
-    showToast({
-      title: 'Schedule-based attendance generated',
-      description: preserveManualEdits
+    toast.success(
+      'Schedule-based attendance generated',
+      preserveManualEdits
         ? `Populated working days while preserving manually edited entries (${filledCount} logged day(s)).`
         : `Populated ${filledCount} working day(s) from ${startDate} to ${endDate}.`,
-      variant: 'success',
-    })
+    )
   }
 
   const handleRequestAutomaticGeneration = () => {
+    setSubmittedValidation(true)
     const combinedErrors = [
       ...(rangeValidation.valid ? [] : rangeValidation.errors),
       ...(autoScheduleValidation.valid ? [] : autoScheduleValidation.errors),
     ]
     if (combinedErrors.length > 0) {
-      setFormErrors(combinedErrors)
+      setValidationAlertErrors(combinedErrors)
       return
     }
 
-    setFormErrors([])
+    setValidationAlertErrors([])
     if (activeRecord) {
       const candidateRows = generateCustomDtrRows(
         startDate,
@@ -429,21 +439,17 @@ export function CustomDtrPage() {
     executeAutomaticGeneration(false)
   }
 
-  const handleRequestClearAttendance = () => {
+  const performClearAttendance = () => {
     if (!activeRecord) return
-    const manualCount = countManuallyEditedRows(activeRecord.rows)
-    if (manualCount > 0 && !pendingClearConfirm) {
-      setPendingClearConfirm(true)
-      return
-    }
     dispatch({ type: 'CLEAR_ALL_CUSTOM_DTR_ROWS', payload: { recordId: activeRecord.id } })
     setPendingClearConfirm(false)
     setPendingOverwriteCount(null)
-    showToast({
-      title: 'Attendance entries cleared',
-      description: 'All attendance times and remarks were reset to blank.',
-      variant: 'info',
-    })
+    toast.info('Attendance entries cleared', 'All attendance times and remarks were reset to blank.')
+  }
+
+  const handleRequestClearAttendance = () => {
+    if (!activeRecord) return
+    setPendingClearConfirm(true)
   }
 
   const handleToggleHolidayDate = (isoDate: string) => {
@@ -575,19 +581,16 @@ export function CustomDtrPage() {
         setPdfPreviewUrl(url)
       } catch (error) {
         if (seq !== previewRequestSeqRef.current) return
-        showToast({
-          title: 'PDF preview failed',
-          description:
-            error instanceof Error ? error.message : 'Unable to generate PDF preview.',
-          variant: 'error',
-        })
+        const msg = error instanceof Error ? error.message : 'Unable to generate PDF preview.'
+        toast.error('PDF preview failed', msg)
+        setPdfErrorDialog({ title: 'PDF preview failed', message: msg })
       } finally {
         if (seq === previewRequestSeqRef.current) {
           setIsGeneratingPdf(false)
         }
       }
     },
-    [dispatch, showToast],
+    [dispatch, toast],
   )
 
   const handlePreviewPdf = () => {
@@ -617,18 +620,14 @@ export function CustomDtrPage() {
             )
           : buildDtrAllMonthsPdfFileName(activeRecord.employeeName)
       triggerBlobDownload(url, fileName)
-      showToast({
-        title: 'Custom DTR PDF downloaded',
-        description: `Saved ${fileName} (${pdfSummary.pageCount} page(s) • ${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel}).`,
-        variant: 'success',
-      })
+      toast.success(
+        'Custom DTR PDF downloaded',
+        `Saved ${fileName} (${pdfSummary.pageCount} page(s) • ${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel}).`,
+      )
     } catch (error) {
-      showToast({
-        title: 'PDF export failed',
-        description:
-          error instanceof Error ? error.message : 'Unable to generate PDF document.',
-        variant: 'error',
-      })
+      const msg = error instanceof Error ? error.message : 'Unable to generate PDF document.'
+      toast.error('PDF export failed', msg)
+      setPdfErrorDialog({ title: 'PDF export failed', message: msg })
     } finally {
       setIsGeneratingPdf(false)
     }
@@ -723,14 +722,7 @@ export function CustomDtrPage() {
                   size="sm"
                   variant="ghost"
                   className="text-red-700 hover:bg-red-50 hover:text-red-800"
-                  onClick={() => {
-                    dispatch({ type: 'REMOVE_CUSTOM_DTR_RECORD', payload: activeRecord.id })
-                    showToast({
-                      title: 'Custom DTR deleted',
-                      description: `Removed "${activeRecord.employeeName}" from session memory.`,
-                      variant: 'info',
-                    })
-                  }}
+                  onClick={() => setPendingDeleteDialogOpen(true)}
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden={true} />
                   Delete Current
@@ -740,13 +732,77 @@ export function CustomDtrPage() {
           </FilterPanel>
         ) : null}
 
-        {formErrors.length > 0 ? (
-          <ErrorState
-            title="Invalid custom DTR configuration"
-            message="Fix the highlighted date or employee fields before generating attendance rows."
-            details={formErrors}
-          />
-        ) : null}
+        <AlertDialog
+          open={validationAlertErrors.length > 0}
+          variant="error"
+          title="Invalid custom DTR configuration"
+          description="Fix the following employee, date range, or schedule issues before generating rows."
+          details={validationAlertErrors}
+          closeLabel="Review Fields"
+          onClose={() => setValidationAlertErrors([])}
+        />
+
+        <AlertDialog
+          open={pdfErrorDialog !== null}
+          variant="error"
+          title={pdfErrorDialog?.title ?? 'PDF generation failed'}
+          description={pdfErrorDialog?.message ?? 'Unable to generate PDF document.'}
+          closeLabel="Close"
+          onClose={() => setPdfErrorDialog(null)}
+        />
+
+        <ConfirmDialog
+          open={pendingOverwriteCount !== null}
+          title="Regenerate automatic attendance?"
+          description={
+            pendingOverwriteCount
+              ? `You have ${pendingOverwriteCount} manually edited ${
+                  pendingOverwriteCount === 1 ? 'entry' : 'entries'
+                }. Choose whether to keep your manual edits untouched and fill remaining days, or overwrite every date with the configured schedule.`
+              : ''
+          }
+          confirmLabel="Overwrite All Entries"
+          secondaryLabel="Keep Manual Edits"
+          cancelLabel="Cancel"
+          onConfirm={() => executeAutomaticGeneration(false)}
+          onSecondary={() => executeAutomaticGeneration(true)}
+          onCancel={() => setPendingOverwriteCount(null)}
+        />
+
+        <ConfirmDialog
+          open={pendingClearConfirm}
+          title="Clear generated DTR entries?"
+          description="This will reset all daily attendance times and remarks in the current custom DTR record back to blank."
+          confirmLabel="Clear Attendance"
+          cancelLabel="Keep Entries"
+          destructive
+          onConfirm={performClearAttendance}
+          onCancel={() => setPendingClearConfirm(false)}
+        />
+
+        <ConfirmDialog
+          open={pendingDeleteDialogOpen && activeRecord !== null}
+          title="Delete custom DTR record?"
+          description={
+            activeRecord
+              ? `Delete "${activeRecord.employeeName}" (${activeRecord.startDate} → ${activeRecord.endDate}) from temporary session memory?`
+              : ''
+          }
+          confirmLabel="Delete Record"
+          cancelLabel="Keep Record"
+          destructive
+          onConfirm={() => {
+            if (activeRecord) {
+              dispatch({ type: 'REMOVE_CUSTOM_DTR_RECORD', payload: activeRecord.id })
+              toast.info(
+                'Custom DTR deleted',
+                `Removed "${activeRecord.employeeName}" from session memory.`,
+              )
+            }
+            setPendingDeleteDialogOpen(false)
+          }}
+          onCancel={() => setPendingDeleteDialogOpen(false)}
+        />
 
         {/* 1. Custom DTR Configuration */}
         <FilterPanel
@@ -776,7 +832,7 @@ export function CustomDtrPage() {
                     const nextName = e.target.value
                     setEmployeeName(nextName)
                     setLinkedEmployeeId(undefined)
-                    setFormErrors([])
+                    setValidationAlertErrors([])
                     if (activeRecord) {
                       dispatch({
                         type: 'UPDATE_CUSTOM_DTR_OPTIONS',
@@ -787,7 +843,15 @@ export function CustomDtrPage() {
                       })
                     }
                   }}
+                  aria-invalid={submittedValidation && !employeeName.trim()}
                   className="mt-1.5 block w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                />
+                <FormFieldError
+                  message={
+                    submittedValidation && !employeeName.trim()
+                      ? 'Employee Full Name is required.'
+                      : null
+                  }
                 />
               </div>
 
@@ -900,7 +964,7 @@ export function CustomDtrPage() {
                       setPosition(emp.position ?? '')
                       setDepartment(emp.department ?? '')
                       setLinkedEmployeeId(emp.id)
-                      setFormErrors([])
+                      setValidationAlertErrors([])
                       if (activeRecord) {
                         dispatch({
                           type: 'UPDATE_CUSTOM_DTR_OPTIONS',
@@ -1046,13 +1110,27 @@ export function CustomDtrPage() {
                     />
                   </div>
                 </div>
+                {submittedValidation && startDate && endDate && startDate > endDate ? (
+                  <FormFieldError
+                    message="End Date cannot be earlier than Start Date."
+                    className="mt-2"
+                  />
+                ) : null}
               </div>
             </div>
 
             {/* Attendance Generation Mode Selector */}
             <div className="border-t border-slate-200 pt-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-slate-800">Attendance Generation Mode</p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-xs font-semibold text-slate-800">
+                    Attendance Generation Mode
+                  </p>
+                  <InfoTooltip
+                    label="About Attendance Generation Modes"
+                    content="Manual Entry starts with blank rows for per-day entry. Automatic Generation populates working days from a default schedule that you can edit afterward."
+                  />
+                </div>
                 {rangeValidation.dayCount > 0 ? (
                   <span className="text-[11px] text-slate-500">
                     {rangeValidation.dayCount} calendar day(s) in range
@@ -1158,12 +1236,18 @@ export function CustomDtrPage() {
             {/* Format & Lunch Break Settings */}
             <div className="grid gap-3 border-t border-slate-200 pt-3.5 lg:grid-cols-12 lg:items-end">
               <div className="lg:col-span-4">
-                <label
-                  htmlFor="custom-dtr-format"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  DTR Display Format
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <label
+                    htmlFor="custom-dtr-format"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    DTR Display Format
+                  </label>
+                  <InfoTooltip
+                    label="About DTR Display Format"
+                    content="Simple maps Time In to AM Arrival and Time Out to PM Departure with blank lunch columns. Full Day uses all 4 AM and PM slots."
+                  />
+                </div>
                 <select
                   id="custom-dtr-format"
                   value={format}
@@ -1214,6 +1298,10 @@ export function CustomDtrPage() {
                         className="h-4 w-4 rounded border-slate-300 accent-slate-900"
                       />
                       <span>No Lunch Break</span>
+                      <InfoTooltip
+                        label="About No Lunch Break"
+                        content="When checked, worked hours are calculated from Time In to Time Out without subtracting lunch break duration."
+                      />
                     </label>
                     <div className="w-24">
                       <label
@@ -1456,8 +1544,12 @@ export function CustomDtrPage() {
                 {/* Working Days & Excluded Holidays */}
                 <div className="grid gap-4 border-t border-slate-200 pt-3 lg:grid-cols-2">
                   <div>
-                    <p className="mb-1.5 text-[11px] font-medium text-slate-700">
-                      Working Days (unselected days stay blank)
+                    <p className="mb-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
+                      <span>Working Days (unselected days stay blank)</span>
+                      <InfoTooltip
+                        label="About Working Days"
+                        content="Only selected days of the week are populated during Automatic Attendance Generation; unselected weekdays/weekends remain blank."
+                      />
                     </p>
                     <div className="flex flex-wrap gap-1.5">
                       {CUSTOM_WEEKDAY_OPTIONS.map((dayOption) => {
@@ -1488,9 +1580,13 @@ export function CustomDtrPage() {
                   <div>
                     <label
                       htmlFor="auto-holiday-date"
-                      className="mb-1.5 block text-[11px] font-medium text-slate-700"
+                      className="mb-1.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700"
                     >
-                      Exclude Holidays / Non-Working Dates (Optional)
+                      <span>Exclude Holidays / Non-Working Dates (Optional)</span>
+                      <InfoTooltip
+                        label="About Excluded Holidays"
+                        content="Add specific calendar dates within your range that should remain blank even if they fall on a working day."
+                      />
                     </label>
                     <div className="flex flex-wrap items-center gap-2">
                       <input
@@ -1507,11 +1603,10 @@ export function CustomDtrPage() {
                         variant="outline"
                         onClick={() => {
                           if (!holidayInput || holidayInput < startDate || holidayInput > endDate) {
-                            showToast({
-                              title: 'Invalid holiday date',
-                              description: 'Choose a date inside the configured Start and End Date range.',
-                              variant: 'warning',
-                            })
+                            toast.warning(
+                              'Invalid holiday date',
+                              'Choose a date inside the configured Start and End Date range.',
+                            )
                             return
                           }
                           if (!autoSchedule.excludedDates.includes(holidayInput)) {
@@ -1543,72 +1638,6 @@ export function CustomDtrPage() {
                       </div>
                     ) : null}
                   </div>
-                </div>
-
-                {/* Confirmation prompt when manually edited rows would be affected */}
-                {pendingOverwriteCount !== null ? (
-                  <div className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-                    <p className="font-semibold">
-                      Preserve or overwrite {pendingOverwriteCount} manually edited{' '}
-                      {pendingOverwriteCount === 1 ? 'entry' : 'entries'}?
-                    </p>
-                    <p className="mt-1 text-amber-800">
-                      Regenerating attendance can either keep your manual edits untouched and fill
-                      remaining working days, or overwrite every date with the schedule above.
-                    </p>
-                    <div className="mt-2.5 flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        onClick={() => executeAutomaticGeneration(true)}
-                      >
-                        Keep Manual Edits &amp; Fill Others
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => executeAutomaticGeneration(false)}
-                      >
-                        Overwrite All Entries
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setPendingOverwriteCount(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            {pendingClearConfirm ? (
-              <div className="rounded border border-red-200 bg-red-50 p-3 text-xs text-red-950">
-                <p className="font-semibold">
-                  Clear all attendance entries including manual edits?
-                </p>
-                <p className="mt-1 text-red-800">
-                  This will reset all generated and manually edited attendance times in this
-                  custom DTR back to blank.
-                </p>
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    className="bg-red-700 hover:bg-red-800"
-                    onClick={handleRequestClearAttendance}
-                  >
-                    Yes, Clear All Attendance
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setPendingClearConfirm(false)}
-                  >
-                    Cancel
-                  </Button>
                 </div>
               </div>
             ) : null}
@@ -1932,20 +1961,22 @@ export function CustomDtrPage() {
                             </div>
                           </td>
                           <td className="px-2 py-1.5 whitespace-nowrap">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={!hasContent}
-                              aria-label={`Clear ${row.date}`}
-                              onClick={() =>
-                                dispatch({
-                                  type: 'CLEAR_CUSTOM_DTR_ROW',
-                                  payload: { recordId: activeRecord.id, date: row.date },
-                                })
-                              }
-                            >
-                              <Eraser className="h-3.5 w-3.5" aria-hidden={true} />
-                            </Button>
+                            <Tooltip content="Clear times and remarks for this day" align="end">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={!hasContent}
+                                aria-label={`Clear ${row.date}`}
+                                onClick={() =>
+                                  dispatch({
+                                    type: 'CLEAR_CUSTOM_DTR_ROW',
+                                    payload: { recordId: activeRecord.id, date: row.date },
+                                  })
+                                }
+                              >
+                                <Eraser className="h-3.5 w-3.5" aria-hidden={true} />
+                              </Button>
+                            </Tooltip>
                           </td>
                         </tr>
                       )
@@ -1975,7 +2006,13 @@ export function CustomDtrPage() {
               >
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block text-xs">
-                    <span className="mb-1.5 block font-medium text-slate-700">PDF Layout</span>
+                    <span className="mb-1.5 inline-flex items-center gap-1.5 font-medium text-slate-700">
+                      <span>PDF Layout</span>
+                      <InfoTooltip
+                        label="About PDF Layout"
+                        content="Single (1 × 1) renders one DTR per page. Side-by-Side (1 × 2) pairs consecutive months side by side."
+                      />
+                    </span>
                     <select
                       value={state.pdfLayout}
                       onChange={(e) => {
@@ -1996,7 +2033,13 @@ export function CustomDtrPage() {
                   </label>
 
                   <label className="block text-xs">
-                    <span className="mb-1.5 block font-medium text-slate-700">Paper Size</span>
+                    <span className="mb-1.5 inline-flex items-center gap-1.5 font-medium text-slate-700">
+                      <span>Paper Size</span>
+                      <InfoTooltip
+                        label="About Paper Size"
+                        content="Configures A4, Short (8.5×11), or Long (8.5×13) dimensions for print and PDF export."
+                      />
+                    </span>
                     <select
                       value={state.paperSize}
                       onChange={(e) => {

@@ -8,6 +8,7 @@ import {
 import { useCallback, useId, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
+  AlertDialog,
   Badge,
   Button,
   Card,
@@ -15,20 +16,22 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  ErrorState,
+  ConfirmDialog,
   LoadingState,
   PageHeader,
   PageLayout,
+  Tooltip,
 } from '../../components/ui/index.ts'
 import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
+import type { AttendanceSourceRecord, ImportIssue, UploadedWorkbook } from '../../types/index.ts'
 import { formatFileSize, formatTimestamp } from '../../utils/format.ts'
 import { ImportTemplatesSection } from './ImportTemplatesSection.tsx'
 import { parseExcelWorkbookBundle, validateExcelFile } from './excelParser.ts'
 
 export function UploadExcelPage() {
   const { state, dispatch } = useAppState()
-  const { showToast } = useToast()
+  const { toast } = useToast()
   const navigate = useNavigate()
 
   const fileInputId = useId()
@@ -38,6 +41,15 @@ export function UploadExcelPage() {
   const [isParsing, setIsParsing] = useState(false)
   const [parsingFileName, setParsingFileName] = useState<string | null>(null)
   const [uploadErrors, setUploadErrors] = useState<string[]>([])
+  const [pendingRemove, setPendingRemove] = useState<{ id: string; fileName: string } | null>(null)
+  const [pendingReplace, setPendingReplace] = useState<{
+    existingId: string
+    bundle: {
+      workbook: UploadedWorkbook
+      initialSourceRecords: AttendanceSourceRecord[]
+      initialIssues: ImportIssue[]
+    }
+  } | null>(null)
 
   const processFiles = useCallback(
     async (fileList: FileList | File[]) => {
@@ -57,18 +69,21 @@ export function UploadExcelPage() {
         }
 
         if (validation.warning) {
-          showToast({
-            title: 'Large workbook detected',
-            description: validation.warning,
-            variant: 'warning',
-          })
+          toast.warning('Large workbook detected', validation.warning)
         }
 
         setParsingFileName(file.name)
         try {
           const bundle = await parseExcelWorkbookBundle(file)
-          dispatch({ type: 'ADD_WORKBOOK_BUNDLE', payload: bundle })
-          addedCount += 1
+          const existingMatch = state.workbooks.find(
+            (wb) => wb.fileName.toLowerCase() === file.name.toLowerCase(),
+          )
+          if (existingMatch && files.length === 1) {
+            setPendingReplace({ existingId: existingMatch.id, bundle })
+          } else {
+            dispatch({ type: 'ADD_WORKBOOK_BUNDLE', payload: bundle })
+            addedCount += 1
+          }
         } catch (error) {
           const message =
             error instanceof Error
@@ -83,20 +98,15 @@ export function UploadExcelPage() {
       setUploadErrors(errors)
 
       if (addedCount > 0) {
-        showToast({
-          title: `${addedCount} workbook${addedCount > 1 ? 's' : ''} imported`,
-          description: 'Review detected columns and normalized dates in Imported Data.',
-          variant: 'success',
-        })
+        toast.success(
+          `${addedCount} workbook${addedCount > 1 ? 's' : ''} imported`,
+          'Review detected columns and normalized dates in Imported Data.',
+        )
       } else if (errors.length > 0) {
-        showToast({
-          title: 'Excel import failed',
-          description: errors[0],
-          variant: 'error',
-        })
+        toast.error('Excel import failed', errors[0])
       }
     },
-    [dispatch, showToast],
+    [dispatch, state.workbooks, toast],
   )
 
   const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -128,13 +138,32 @@ export function UploadExcelPage() {
     }
   }
 
-  const handleRemoveWorkbook = (workbookId: string, fileName: string) => {
-    dispatch({ type: 'REMOVE_WORKBOOK', payload: workbookId })
-    showToast({
-      title: 'Workbook removed',
-      description: `"${fileName}" was cleared from browser memory.`,
-      variant: 'info',
-    })
+  const handleConfirmRemoveWorkbook = () => {
+    if (!pendingRemove) return
+    dispatch({ type: 'REMOVE_WORKBOOK', payload: pendingRemove.id })
+    toast.info('Workbook removed', `"${pendingRemove.fileName}" was removed from browser memory.`)
+    setPendingRemove(null)
+  }
+
+  const handleConfirmReplaceWorkbook = () => {
+    if (!pendingReplace) return
+    dispatch({ type: 'REMOVE_WORKBOOK', payload: pendingReplace.existingId })
+    dispatch({ type: 'ADD_WORKBOOK_BUNDLE', payload: pendingReplace.bundle })
+    toast.success(
+      'Workbook replaced',
+      `Replaced "${pendingReplace.bundle.workbook.fileName}" and refreshed attendance records.`,
+    )
+    setPendingReplace(null)
+  }
+
+  const handleKeepBothWorkbooks = () => {
+    if (!pendingReplace) return
+    dispatch({ type: 'ADD_WORKBOOK_BUNDLE', payload: pendingReplace.bundle })
+    toast.success(
+      'Workbook added',
+      `Added another copy of "${pendingReplace.bundle.workbook.fileName}" to this session.`,
+    )
+    setPendingReplace(null)
   }
 
   return (
@@ -154,18 +183,50 @@ export function UploadExcelPage() {
         }
       />
 
-      {uploadErrors.length > 0 ? (
-        <ErrorState
-          title="Could not import one or more files"
-          message="Check the details below and ensure the file is an uncorrupted .xlsx or .xls workbook containing attendance rows."
-          details={uploadErrors}
-          action={
-            <Button variant="outline" size="sm" onClick={() => setUploadErrors([])}>
-              Dismiss Error
-            </Button>
-          }
-        />
-      ) : null}
+      <AlertDialog
+        open={uploadErrors.length > 0}
+        variant="error"
+        title="Unable to import Excel file"
+        description="One or more selected files could not be processed. Ensure the file is a valid .xlsx or .xls workbook containing attendance rows."
+        details={uploadErrors}
+        actionLabel="Choose Another File"
+        onAction={() => {
+          setUploadErrors([])
+          fileInputRef.current?.click()
+        }}
+        onClose={() => setUploadErrors([])}
+      />
+
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        title="Remove uploaded workbook?"
+        description={
+          pendingRemove
+            ? `Removing "${pendingRemove.fileName}" deletes its worksheets, extracted employees, and attendance rows from this browser session.`
+            : ''
+        }
+        confirmLabel="Remove Workbook"
+        cancelLabel="Keep Workbook"
+        destructive
+        onConfirm={handleConfirmRemoveWorkbook}
+        onCancel={() => setPendingRemove(null)}
+      />
+
+      <ConfirmDialog
+        open={pendingReplace !== null}
+        title="Replace existing workbook?"
+        description={
+          pendingReplace
+            ? `"${pendingReplace.bundle.workbook.fileName}" is already loaded in this session. Replace the existing workbook or keep both copies?`
+            : ''
+        }
+        confirmLabel="Replace Existing"
+        secondaryLabel="Keep Both"
+        cancelLabel="Cancel Upload"
+        onConfirm={handleConfirmReplaceWorkbook}
+        onSecondary={handleKeepBothWorkbooks}
+        onCancel={() => setPendingReplace(null)}
+      />
 
       {/* Drag & Drop Upload Zone */}
       <Card>
@@ -329,16 +390,20 @@ export function UploadExcelPage() {
                     >
                       Inspect Data
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Remove ${workbook.fileName}`}
-                      onClick={() => handleRemoveWorkbook(workbook.id, workbook.fileName)}
-                      className="text-red-700 hover:bg-red-50 hover:text-red-800"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden={true} />
-                      Remove
-                    </Button>
+                    <Tooltip content="Remove this workbook and its extracted records from memory">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Remove ${workbook.fileName}`}
+                        onClick={() =>
+                          setPendingRemove({ id: workbook.id, fileName: workbook.fileName })
+                        }
+                        className="text-red-700 hover:bg-red-50 hover:text-red-800"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden={true} />
+                        Remove
+                      </Button>
+                    </Tooltip>
                   </div>
                 </div>
               )

@@ -15,13 +15,15 @@ import {
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useReactToPrint } from 'react-to-print'
 import {
+  AlertDialog,
   Badge,
   Button,
   EmptyState,
   FilterPanel,
+  InfoTooltip,
   PageHeader,
   PageLayout,
   SectionHeader,
@@ -62,7 +64,8 @@ type PdfPreviewScope = 'employee_all_months' | 'all_employees_month'
 
 export function DtrPreviewPage() {
   const { state, dispatch } = useAppState()
-  const { showToast } = useToast()
+  const { toast } = useToast()
+  const navigate = useNavigate()
   const printRef = useRef<HTMLDivElement>(null)
   const pdfPreviewDialogRef = useRef<HTMLDialogElement>(null)
 
@@ -70,6 +73,10 @@ export function DtrPreviewPage() {
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
   const [isPdfPreviewOpen, setIsPdfPreviewOpen] = useState(false)
   const [pdfPreviewScope, setPdfPreviewScope] = useState<PdfPreviewScope>('employee_all_months')
+  const [pdfErrorDialog, setPdfErrorDialog] = useState<{ title: string; message: string } | null>(
+    null,
+  )
+  const [warningsDialogOpen, setWarningsDialogOpen] = useState(false)
   const pdfPreviewUrlRef = useRef<string | null>(null)
   const previewRequestSeqRef = useRef(0)
   const lastLunchRef = useRef({
@@ -289,19 +296,16 @@ export function DtrPreviewPage() {
         setPdfPreviewUrl(url)
       } catch (error) {
         if (requestSeq !== previewRequestSeqRef.current) return
-        showToast({
-          title: 'PDF preview failed',
-          description:
-            error instanceof Error ? error.message : 'Unable to render PDF preview.',
-          variant: 'error',
-        })
+        const msg = error instanceof Error ? error.message : 'Unable to render PDF preview.'
+        toast.error('PDF preview failed', msg)
+        setPdfErrorDialog({ title: 'PDF preview failed', message: msg })
       } finally {
         if (requestSeq === previewRequestSeqRef.current) {
           setIsGeneratingPdf(false)
         }
       }
     },
-    [dispatch, showToast],
+    [dispatch, toast],
   )
 
   const handleLayoutChange = (nextLayout: DtrPdfLayout) => {
@@ -346,18 +350,14 @@ export function DtrPreviewPage() {
         state.pdfLayout,
         state.paperSize,
       )
-      showToast({
-        title: 'PDF downloaded',
-        description: `Saved ${fileName} (${allMonthsDtrDocuments.length} month(s), ${pageSummary.pageCount} page(s) • ${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel})`,
-        variant: 'success',
-      })
+      toast.success(
+        'PDF downloaded',
+        `Saved ${fileName} (${allMonthsDtrDocuments.length} month(s), ${pageSummary.pageCount} page(s) • ${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel}).`,
+      )
     } catch (error) {
-      showToast({
-        title: 'PDF export failed',
-        description:
-          error instanceof Error ? error.message : 'Unable to generate PDF document.',
-        variant: 'error',
-      })
+      const msg = error instanceof Error ? error.message : 'Unable to generate PDF document.'
+      toast.error('PDF export failed', msg)
+      setPdfErrorDialog({ title: 'PDF export failed', message: msg })
     } finally {
       setIsGeneratingPdf(false)
     }
@@ -390,18 +390,14 @@ export function DtrPreviewPage() {
         state.pdfLayout,
         state.paperSize,
       )
-      showToast({
-        title: 'Batch PDF downloaded',
-        description: `Exported ${allEmployeesDtrDocuments.length} employee DTR(s) across ${pageSummary.pageCount} page(s) (${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel}) to ${fileName}.`,
-        variant: 'success',
-      })
+      toast.success(
+        'Batch PDF downloaded',
+        `Exported ${allEmployeesDtrDocuments.length} employee DTR(s) across ${pageSummary.pageCount} page(s) (${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel}) to ${fileName}.`,
+      )
     } catch (error) {
-      showToast({
-        title: 'Batch PDF export failed',
-        description:
-          error instanceof Error ? error.message : 'Unable to generate batch PDF.',
-        variant: 'error',
-      })
+      const msg = error instanceof Error ? error.message : 'Unable to generate batch PDF.'
+      toast.error('Batch PDF export failed', msg)
+      setPdfErrorDialog({ title: 'Batch PDF export failed', message: msg })
     } finally {
       setIsGeneratingPdf(false)
     }
@@ -593,7 +589,13 @@ export function DtrPreviewPage() {
               </label>
 
               <label className="block text-xs">
-                <span className="mb-1.5 block font-medium text-slate-700">DTR Format</span>
+                <span className="mb-1.5 inline-flex items-center gap-1.5 font-medium text-slate-700">
+                  <span>DTR Format</span>
+                  <InfoTooltip
+                    label="About DTR Format"
+                    content="Simple maps Time In to AM Arrival and Time Out to PM Departure. Full Day populates AM & PM shifts."
+                  />
+                </span>
                 <select
                   value={state.transformationConfig.mode}
                   onChange={(e) => {
@@ -617,7 +619,13 @@ export function DtrPreviewPage() {
               </label>
 
               <label className="block text-xs">
-                <span className="mb-1.5 block font-medium text-slate-700">PDF Layout</span>
+                <span className="mb-1.5 inline-flex items-center gap-1.5 font-medium text-slate-700">
+                  <span>PDF Layout</span>
+                  <InfoTooltip
+                    label="About PDF Layout"
+                    content="Single (1 × 1) prints one Form 48 per page. Side-by-Side (1 × 2) arranges two monthly/employee DTRs per page."
+                  />
+                </span>
                 <select
                   aria-label="PDF Layout"
                   value={state.pdfLayout}
@@ -633,7 +641,13 @@ export function DtrPreviewPage() {
               </label>
 
               <label className="block text-xs">
-                <span className="mb-1.5 block font-medium text-slate-700">Paper Size</span>
+                <span className="mb-1.5 inline-flex items-center gap-1.5 font-medium text-slate-700">
+                  <span>Paper Size</span>
+                  <InfoTooltip
+                    label="About Paper Size"
+                    content="Sets page dimensions for both browser printing and downloaded PDFs (A4, Short 8.5×11, or Long 8.5×13)."
+                  />
+                </span>
                 <select
                   aria-label="Paper Size"
                   value={state.paperSize}
@@ -692,10 +706,16 @@ export function DtrPreviewPage() {
                     }}
                     className="h-4 w-4 rounded border-slate-300 accent-slate-900"
                   />
-                  <span>
-                    {hasLunchBreak
-                      ? `Include lunch break (${state.transformationConfig.lunchStart}–${state.transformationConfig.lunchEnd})`
-                      : 'No lunch break'}
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>
+                      {hasLunchBreak
+                        ? `Include lunch break (${state.transformationConfig.lunchStart}–${state.transformationConfig.lunchEnd})`
+                        : 'No lunch break'}
+                    </span>
+                    <InfoTooltip
+                      label="About Lunch Break Setting"
+                      content="Uncheck to disable lunch deduction so total worked hours and undertime count the entire shift duration."
+                    />
                   </span>
                 </label>
 
@@ -727,6 +747,18 @@ export function DtrPreviewPage() {
           <SectionHeader
             title="Attendance Summary"
             description={`${selectedEmployee.name} • ${dtrDocument.monthLabel}`}
+            actions={
+              dtrDocument.warnings.length > 0 ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setWarningsDialogOpen(true)}
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 text-amber-600" aria-hidden={true} />
+                  Review Flagged Rows ({dtrDocument.unresolvedDaysCount})
+                </Button>
+              ) : null
+            }
           />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <StatCard
@@ -759,35 +791,28 @@ export function DtrPreviewPage() {
           </div>
         </section>
 
-        {/* Validation Warnings */}
-        {dtrDocument.warnings.length > 0 && (
-          <div
-            role="status"
-            className="rounded border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
-          >
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" aria-hidden={true} />
-              <div className="space-y-1">
-                <div className="font-semibold">
-                  Some attendance rows need review before final printing
-                </div>
-                <ul className="list-disc space-y-1 pl-4 text-xs text-amber-900">
-                  {dtrDocument.warnings.map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-                <div className="pt-1">
-                  <Link
-                    to="/attendance"
-                    className="text-xs font-semibold text-amber-950 underline hover:text-amber-800"
-                  >
-                    Open Attendance Records to resolve or select an AM/PM rule →
-                  </Link>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        <AlertDialog
+          open={warningsDialogOpen}
+          variant="warning"
+          title="Attendance rows need review"
+          description="Some logged entries for this period are incomplete or flagged and may affect CSC Form No. 48 totals."
+          details={dtrDocument.warnings}
+          actionLabel="Open Attendance Records"
+          onAction={() => {
+            setWarningsDialogOpen(false)
+            navigate('/attendance')
+          }}
+          onClose={() => setWarningsDialogOpen(false)}
+        />
+
+        <AlertDialog
+          open={pdfErrorDialog !== null}
+          variant="error"
+          title={pdfErrorDialog?.title ?? 'PDF generation failed'}
+          description={pdfErrorDialog?.message ?? 'An unexpected error occurred while creating the PDF.'}
+          closeLabel="Close"
+          onClose={() => setPdfErrorDialog(null)}
+        />
 
         <dialog
           ref={pdfPreviewDialogRef}

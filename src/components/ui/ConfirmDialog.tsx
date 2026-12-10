@@ -8,8 +8,10 @@ export interface ConfirmDialogProps {
   description: string
   confirmLabel?: string
   cancelLabel?: string
+  secondaryLabel?: string
   destructive?: boolean
   onConfirm: () => void
+  onSecondary?: () => void
   onCancel: () => void
 }
 
@@ -19,8 +21,10 @@ export function ConfirmDialog({
   description,
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
+  secondaryLabel,
   destructive = false,
   onConfirm,
+  onSecondary,
   onCancel,
 }: ConfirmDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -48,6 +52,8 @@ export function ConfirmDialog({
       dialog.returnValue = ''
       if (result === 'confirm') {
         onConfirm()
+      } else if (result === 'secondary' && onSecondary) {
+        onSecondary()
       } else {
         onCancel()
       }
@@ -55,7 +61,7 @@ export function ConfirmDialog({
 
     dialog.addEventListener('close', handleClose)
     return () => dialog.removeEventListener('close', handleClose)
-  }, [onConfirm, onCancel])
+  }, [onConfirm, onSecondary, onCancel])
 
   return (
     <dialog
@@ -63,7 +69,7 @@ export function ConfirmDialog({
       aria-labelledby={titleId}
       aria-describedby={descId}
       {...({ closedby: destructive ? 'closerequest' : 'any' } as Record<string, string>)}
-      className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-md border border-slate-200 bg-white p-0 text-slate-900 shadow-lg"
+      className="m-auto w-[min(30rem,calc(100vw-2rem))] rounded-md border border-slate-200 bg-white p-0 text-slate-900 shadow-lg"
     >
       <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
         <div className="flex items-center gap-2.5">
@@ -104,6 +110,11 @@ export function ConfirmDialog({
         >
           {cancelLabel}
         </Button>
+        {secondaryLabel && onSecondary ? (
+          <Button type="submit" value="secondary" variant="outline">
+            {secondaryLabel}
+          </Button>
+        ) : null}
         <Button
           type="submit"
           value="confirm"

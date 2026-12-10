@@ -1,6 +1,7 @@
 import { RotateCcw, Save } from 'lucide-react'
 import { useRef, useState, type FormEvent } from 'react'
 import {
+  AlertDialog,
   Button,
   Card,
   CardContent,
@@ -8,7 +9,8 @@ import {
   CardHeader,
   CardTitle,
   ConfirmDialog,
-  ErrorState,
+  FormFieldError,
+  InfoTooltip,
   PageHeader,
   PageLayout,
 } from '../../components/ui/index.ts'
@@ -33,7 +35,7 @@ type FieldErrors = Partial<
 
 export function SettingsPage() {
   const { state, dispatch } = useAppState()
-  const { showToast } = useToast()
+  const { toast } = useToast()
 
   const [formValues, setFormValues] = useState<ScheduleConfig>(state.scheduleConfig)
   const [formatValues, setFormatValues] = useState<AttendanceTransformationConfig>(
@@ -45,10 +47,19 @@ export function SettingsPage() {
     lunchEnd: state.transformationConfig.lunchEnd || DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
   })
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
-  const [formErrorSummary, setFormErrorSummary] = useState<string | null>(null)
+  const [validationDialogOpen, setValidationDialogOpen] = useState(false)
   const [resetDialogOpen, setResetDialogOpen] = useState(false)
 
   const hasLunchBreak = Boolean(formatValues.lunchStart || formatValues.lunchEnd)
+
+  const clearFieldError = (key: keyof FieldErrors) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+  }
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -68,19 +79,18 @@ export function SettingsPage() {
         }
       }
       setFieldErrors(nextErrors)
-      setFormErrorSummary('Please fix the highlighted schedule and DTR format fields before saving.')
+      setValidationDialogOpen(true)
       return
     }
 
     setFieldErrors({})
-    setFormErrorSummary(null)
+    setValidationDialogOpen(false)
     dispatch({ type: 'UPDATE_SCHEDULE_CONFIG', payload: parsedSchedule.data })
     dispatch({ type: 'SET_TRANSFORMATION_CONFIG', payload: parsedFormat.data })
-    showToast({
-      title: 'Schedule and DTR format updated',
-      description: 'Updated rules will apply in memory for the current session.',
-      variant: 'success',
-    })
+    toast.success(
+      'Schedule and DTR format updated',
+      'Updated rules will apply in memory for the current session.',
+    )
   }
 
   const handleConfirmReset = () => {
@@ -93,13 +103,12 @@ export function SettingsPage() {
       lunchEnd: DEFAULT_TRANSFORMATION_CONFIG.lunchEnd,
     }
     setFieldErrors({})
-    setFormErrorSummary(null)
+    setValidationDialogOpen(false)
     setResetDialogOpen(false)
-    showToast({
-      title: 'Settings restored to defaults',
-      description: 'Standard 8:00 AM – 5:00 PM government schedule rules applied.',
-      variant: 'info',
-    })
+    toast.info(
+      'Settings restored to defaults',
+      'Standard 8:00 AM – 5:00 PM government schedule rules applied.',
+    )
   }
 
   return (
@@ -115,13 +124,15 @@ export function SettingsPage() {
         }
       />
 
-      {formErrorSummary ? (
-        <ErrorState
-          title="Invalid schedule settings"
-          message={formErrorSummary}
-          details={Object.values(fieldErrors).filter((msg): msg is string => Boolean(msg))}
-        />
-      ) : null}
+      <AlertDialog
+        open={validationDialogOpen}
+        variant="error"
+        title="Invalid schedule settings"
+        description="Fix the highlighted schedule or DTR format fields below before saving."
+        details={Object.values(fieldErrors).filter((msg): msg is string => Boolean(msg))}
+        closeLabel="Review Fields"
+        onClose={() => setValidationDialogOpen(false)}
+      />
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         <div className="grid gap-6 lg:grid-cols-2">
@@ -144,15 +155,14 @@ export function SettingsPage() {
                   id="amArrival"
                   type="time"
                   value={formValues.amArrival}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    clearFieldError('amArrival')
                     setFormValues((prev) => ({ ...prev, amArrival: e.target.value }))
-                  }
+                  }}
                   aria-invalid={Boolean(fieldErrors.amArrival)}
                   className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                 />
-                {fieldErrors.amArrival ? (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.amArrival}</p>
-                ) : null}
+                <FormFieldError message={fieldErrors.amArrival} />
               </div>
 
               <div>
@@ -166,15 +176,14 @@ export function SettingsPage() {
                   id="amDeparture"
                   type="time"
                   value={formValues.amDeparture}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    clearFieldError('amDeparture')
                     setFormValues((prev) => ({ ...prev, amDeparture: e.target.value }))
-                  }
+                  }}
                   aria-invalid={Boolean(fieldErrors.amDeparture)}
                   className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                 />
-                {fieldErrors.amDeparture ? (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.amDeparture}</p>
-                ) : null}
+                <FormFieldError message={fieldErrors.amDeparture} />
               </div>
 
               <div>
@@ -188,15 +197,14 @@ export function SettingsPage() {
                   id="pmArrival"
                   type="time"
                   value={formValues.pmArrival}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    clearFieldError('pmArrival')
                     setFormValues((prev) => ({ ...prev, pmArrival: e.target.value }))
-                  }
+                  }}
                   aria-invalid={Boolean(fieldErrors.pmArrival)}
                   className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                 />
-                {fieldErrors.pmArrival ? (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.pmArrival}</p>
-                ) : null}
+                <FormFieldError message={fieldErrors.pmArrival} />
               </div>
 
               <div>
@@ -210,42 +218,46 @@ export function SettingsPage() {
                   id="pmDeparture"
                   type="time"
                   value={formValues.pmDeparture}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    clearFieldError('pmDeparture')
                     setFormValues((prev) => ({ ...prev, pmDeparture: e.target.value }))
-                  }
+                  }}
                   aria-invalid={Boolean(fieldErrors.pmDeparture)}
                   className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                 />
-                {fieldErrors.pmDeparture ? (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.pmDeparture}</p>
-                ) : null}
+                <FormFieldError message={fieldErrors.pmDeparture} />
               </div>
 
               <div>
-                <label
-                  htmlFor="gracePeriodMinutes"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  Grace Period (minutes)
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <label
+                    htmlFor="gracePeriodMinutes"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Grace Period (minutes)
+                  </label>
+                  <InfoTooltip
+                    label="About Grace Period"
+                    content="Minutes after expected arrival before undertime is counted as late."
+                  />
+                </div>
                 <input
                   id="gracePeriodMinutes"
                   type="number"
                   min={0}
                   max={120}
                   value={formValues.gracePeriodMinutes}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    clearFieldError('gracePeriodMinutes')
                     setFormValues((prev) => ({
                       ...prev,
                       gracePeriodMinutes: Number(e.target.value) || 0,
                     }))
-                  }
+                  }}
                   aria-invalid={Boolean(fieldErrors.gracePeriodMinutes)}
                   className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                 />
-                {fieldErrors.gracePeriodMinutes ? (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.gracePeriodMinutes}</p>
-                ) : null}
+                <FormFieldError message={fieldErrors.gracePeriodMinutes} />
               </div>
 
               <div>
@@ -261,18 +273,17 @@ export function SettingsPage() {
                   min={0}
                   max={180}
                   value={formValues.lunchBreakMinutes}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    clearFieldError('lunchBreakMinutes')
                     setFormValues((prev) => ({
                       ...prev,
                       lunchBreakMinutes: Number(e.target.value) || 0,
                     }))
-                  }
+                  }}
                   aria-invalid={Boolean(fieldErrors.lunchBreakMinutes)}
                   className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
                 />
-                {fieldErrors.lunchBreakMinutes ? (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.lunchBreakMinutes}</p>
-                ) : null}
+                <FormFieldError message={fieldErrors.lunchBreakMinutes} />
               </div>
             </CardContent>
           </Card>
@@ -286,9 +297,15 @@ export function SettingsPage() {
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label htmlFor="dtr-display-format" className="block text-xs font-medium text-slate-700">
-                  Format
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="dtr-display-format" className="block text-xs font-medium text-slate-700">
+                    Format
+                  </label>
+                  <InfoTooltip
+                    label="About DTR Display Format"
+                    content="Simple maps Time In to AM Arrival and Time Out to PM Departure. Full Day populates AM & PM shifts."
+                  />
+                </div>
                 <select
                   id="dtr-display-format"
                   value={formatValues.mode}
@@ -307,9 +324,7 @@ export function SettingsPage() {
                     </option>
                   ))}
                 </select>
-                {fieldErrors.mode ? (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.mode}</p>
-                ) : null}
+                <FormFieldError message={fieldErrors.mode} />
               </div>
 
               <label className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer sm:col-span-2">
@@ -361,6 +376,7 @@ export function SettingsPage() {
                   disabled={!hasLunchBreak}
                   value={formatValues.lunchStart}
                   onChange={(e) => {
+                    clearFieldError('lunchStart')
                     const nextStart = e.target.value
                     if (nextStart) lastLunchRef.current.lunchStart = nextStart
                     setFormatValues((prev) => ({ ...prev, lunchStart: nextStart }))
@@ -368,9 +384,7 @@ export function SettingsPage() {
                   aria-invalid={Boolean(fieldErrors.lunchStart)}
                   className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
                 />
-                {fieldErrors.lunchStart ? (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.lunchStart}</p>
-                ) : null}
+                <FormFieldError message={fieldErrors.lunchStart} />
               </div>
 
               <div>
@@ -383,6 +397,7 @@ export function SettingsPage() {
                   disabled={!hasLunchBreak}
                   value={formatValues.lunchEnd}
                   onChange={(e) => {
+                    clearFieldError('lunchEnd')
                     const nextEnd = e.target.value
                     if (nextEnd) lastLunchRef.current.lunchEnd = nextEnd
                     setFormatValues((prev) => ({ ...prev, lunchEnd: nextEnd }))
@@ -390,9 +405,7 @@ export function SettingsPage() {
                   aria-invalid={Boolean(fieldErrors.lunchEnd)}
                   className="mt-1.5 block w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
                 />
-                {fieldErrors.lunchEnd ? (
-                  <p className="mt-1 text-xs text-red-700">{fieldErrors.lunchEnd}</p>
-                ) : null}
+                <FormFieldError message={fieldErrors.lunchEnd} />
               </div>
 
               <p className="self-end text-xs leading-relaxed text-slate-600 sm:col-span-2">

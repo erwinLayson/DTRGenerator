@@ -1,29 +1,33 @@
 import { AlertCircle, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast } from '../../hooks/useToast.ts'
 import type { ToastItem, ToastVariant } from '../../types/index.ts'
 
 const VARIANT_STYLES: Record<
   ToastVariant,
-  { border: string; iconColor: string; Icon: typeof Info }
+  { border: string; accent: string; iconColor: string; Icon: typeof Info }
 > = {
   info: {
-    border: 'border-slate-300',
+    border: 'border-slate-200',
+    accent: 'border-l-slate-700',
     iconColor: 'text-slate-700',
     Icon: Info,
   },
   success: {
-    border: 'border-emerald-300',
+    border: 'border-emerald-200',
+    accent: 'border-l-emerald-600',
     iconColor: 'text-emerald-700',
     Icon: CheckCircle2,
   },
   warning: {
-    border: 'border-amber-300',
+    border: 'border-amber-200',
+    accent: 'border-l-amber-600',
     iconColor: 'text-amber-700',
     Icon: TriangleAlert,
   },
   error: {
-    border: 'border-red-300',
+    border: 'border-red-200',
+    accent: 'border-l-red-600',
     iconColor: 'text-red-700',
     Icon: AlertCircle,
   },
@@ -36,19 +40,29 @@ interface ToastCardProps {
 
 function ToastCard({ toast, onDismiss }: ToastCardProps) {
   const [paused, setPaused] = useState(false)
-  const { border, iconColor, Icon } = VARIANT_STYLES[toast.variant]
+  const [exiting, setExiting] = useState(false)
+  const { border, accent, iconColor, Icon } = VARIANT_STYLES[toast.variant]
+
+  const triggerDismiss = useCallback(() => {
+    setExiting(true)
+    window.setTimeout(() => {
+      onDismiss(toast.id)
+    }, 140)
+  }, [onDismiss, toast.id])
 
   useEffect(() => {
-    if (paused || !toast.durationMs || toast.durationMs <= 0) return
+    if (paused || exiting || !toast.durationMs || toast.durationMs <= 0) return
     const timer = window.setTimeout(() => {
-      onDismiss(toast.id)
+      triggerDismiss()
     }, toast.durationMs)
     return () => window.clearTimeout(timer)
-  }, [paused, toast.durationMs, toast.id, onDismiss])
+  }, [paused, exiting, toast.durationMs, triggerDismiss])
 
   return (
     <div
-      className={`pointer-events-auto flex w-80 max-w-[calc(100vw-2rem)] items-start gap-3 rounded-md border bg-white p-3.5 shadow-md ${border}`}
+      className={`toast-enter pointer-events-auto flex w-88 max-w-[calc(100vw-2rem)] items-start gap-3 rounded-md border border-l-4 bg-white p-3.5 shadow-lg transition-all duration-150 ${border} ${accent} ${
+        exiting ? 'opacity-0 translate-x-2' : 'opacity-100 translate-x-0'
+      }`}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -63,7 +77,7 @@ function ToastCard({ toast, onDismiss }: ToastCardProps) {
       </div>
       <button
         type="button"
-        onClick={() => onDismiss(toast.id)}
+        onClick={triggerDismiss}
         aria-label={`Dismiss notification: ${toast.title}`}
         className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
       >
@@ -118,7 +132,7 @@ export function ToastViewport() {
         role="region"
         aria-label="Notifications"
         {...(supportsPopover ? { popover: 'manual' } : {})}
-        className="no-print pointer-events-none fixed inset-auto right-4 bottom-4 z-50 m-0 flex flex-col gap-2 border-0 bg-transparent p-0"
+        className="no-print pointer-events-none fixed inset-auto top-4 right-4 z-50 m-0 flex flex-col gap-2 border-0 bg-transparent p-0"
       >
         {toasts.map((toast) => (
           <ToastCard key={toast.id} toast={toast} onDismiss={dismissToast} />

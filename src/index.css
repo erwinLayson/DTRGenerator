@@ -79,6 +79,28 @@
   top: 1rem;
 }
 
+/* Subtle toast entrance/exit keyframes */
+@keyframes toast-slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast-enter {
+  animation: toast-slide-in 160ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter {
+    animation: none;
+  }
+}
+
 /* Tabular numerals for attendance times, counts, and form alignment */
 .tabular-nums {
   font-variant-numeric: tabular-nums;

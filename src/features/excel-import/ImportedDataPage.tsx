@@ -13,6 +13,7 @@ import {
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  AlertDialog,
   Badge,
   Button,
   CardContent,
@@ -22,8 +23,9 @@ import {
   ContentCard,
   DataTable,
   EmptyState,
-  ErrorState,
   FilterPanel,
+  FormFieldError,
+  InfoTooltip,
   PageHeader,
   PageLayout,
   SectionHeader,
@@ -475,12 +477,13 @@ function SksuWorkbookInspector({ workbook }: { workbook: UploadedWorkbook }) {
 
           {sksuTab === 'schedule' ? (
             <div className="space-y-3 p-4">
-              <div className="flex items-start gap-2 rounded border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900">
-                <CalendarDays className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" aria-hidden={true} />
-                <span>
-                  The <strong>Schedule</strong> worksheet is preserved for reference only and is
-                  never treated as employee attendance logs.
-                </span>
+              <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                <CalendarDays className="h-3.5 w-3.5 text-slate-500" aria-hidden={true} />
+                <span>Reference calendar dates from the Schedule worksheet</span>
+                <InfoTooltip
+                  label="About Schedule worksheet"
+                  content="The Schedule worksheet is preserved for reference only and is never treated as employee attendance logs."
+                />
               </div>
               <DataTable
                 ariaLabel="Schedule worksheet entries"
@@ -583,6 +586,7 @@ export function ImportedDataPage() {
 
   const [activeTab, setActiveTab] = useState<GenericTab>('normalized')
   const [page, setPage] = useState(1)
+  const [sheetWarningsOpen, setSheetWarningsOpen] = useState(false)
 
   const activeWorkbook = useMemo(
     () =>
@@ -941,32 +945,34 @@ export function ImportedDataPage() {
         </div>
       </FilterPanel>
 
-      {!mappingValidation.valid ? (
-        <ErrorState
-          title={`Required columns unmapped in "${activeSheet.name}"`}
-          message="Map the required fields below so rows can be normalized accurately."
-          details={mappingValidation.missingFields}
-        />
-      ) : null}
-
-      {sheetLevelErrors.length > 0 ? (
-        <ErrorState
-          title="Worksheet import warnings"
-          message="One or more worksheets could not be processed with the current configuration."
-          details={sheetLevelErrors.map((issue) => issue.message)}
-        />
-      ) : null}
-
       {/* 4. Column Mapping */}
       <ContentCard>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle>Column Mapping — {activeSheet.name}</CardTitle>
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle>Column Mapping — {activeSheet.name}</CardTitle>
+                {sheetLevelErrors.length > 0 ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSheetWarningsOpen(true)}
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600" aria-hidden={true} />
+                    {sheetLevelErrors.length} Worksheet{' '}
+                    {sheetLevelErrors.length === 1 ? 'Warning' : 'Warnings'}
+                  </Button>
+                ) : null}
+              </div>
               <CardDescription>
                 Match spreadsheet columns to attendance fields. Leave unused fields set to
                 &ldquo;Not mapped&rdquo;.
               </CardDescription>
+              {!mappingValidation.valid ? (
+                <FormFieldError
+                  message={`Missing required column mapping: ${mappingValidation.missingFields.join(', ')}.`}
+                />
+              ) : null}
             </div>
             <Button variant="outline" size="sm" onClick={handleAutoDetectColumns}>
               <RefreshCw className="h-3.5 w-3.5" aria-hidden={true} />
@@ -974,6 +980,16 @@ export function ImportedDataPage() {
             </Button>
           </div>
         </CardHeader>
+
+      <AlertDialog
+        open={sheetWarningsOpen}
+        variant="warning"
+        title="Worksheet import warnings"
+        description="One or more worksheets encountered issues with the active header row or column mapping."
+        details={sheetLevelErrors.map((issue) => issue.message)}
+        closeLabel="Close"
+        onClose={() => setSheetWarningsOpen(false)}
+      />
         <CardContent>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {MAPPING_FIELDS.map((field) => {
