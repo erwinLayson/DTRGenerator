@@ -9,7 +9,9 @@ import {
 import {
   buildPdfLayoutPageSummary,
   chunkDocumentsForPdfLayout,
+  DEFAULT_PAPER_SIZE,
   DEFAULT_PDF_LAYOUT,
+  DTR_PAPER_SIZE_PRESETS,
   DTR_PDF_LAYOUT_PRESETS,
 } from '../src/features/export/pdfLayoutConfig.ts'
 import type { AttendanceSourceRecord, Employee } from '../src/types/index.ts'
@@ -60,17 +62,22 @@ function makeSourceRecord(
   }
 }
 
-test('PDF layout presets define distinct A4 portrait (1x1) and A4 portrait (1x2) structures', () => {
+test('PDF layout and paper size presets define A4, Short, and Long bond dimensions', () => {
   assert.equal(DEFAULT_PDF_LAYOUT, 'single')
+  assert.equal(DEFAULT_PAPER_SIZE, 'a4')
+
+  assert.equal(DTR_PAPER_SIZE_PRESETS.a4.pdfPageSize, 'A4')
+  assert.equal(DTR_PAPER_SIZE_PRESETS.short.pdfPageSize, 'LETTER')
+  assert.equal(DTR_PAPER_SIZE_PRESETS.long.pdfPageSize, 'FOLIO')
+  assert.equal(DTR_PAPER_SIZE_PRESETS.short.heightPt, 792)
+  assert.equal(DTR_PAPER_SIZE_PRESETS.long.heightPt, 936)
 
   const single = DTR_PDF_LAYOUT_PRESETS.single
   const sideBySide = DTR_PDF_LAYOUT_PRESETS.side_by_side
 
-  assert.equal(single.paperSize, 'A4')
   assert.equal(single.orientation, 'portrait')
   assert.equal(single.copiesPerPage, 1)
 
-  assert.equal(sideBySide.paperSize, 'A4')
   assert.equal(sideBySide.orientation, 'portrait')
   assert.equal(sideBySide.copiesPerPage, 2)
 
@@ -81,16 +88,18 @@ test('PDF layout presets define distinct A4 portrait (1x1) and A4 portrait (1x2)
   assert.ok(sideBySide.pagePaddingHorizontal < single.pagePaddingHorizontal)
   assert.ok(sideBySide.columnGap > 0)
 
-  // Verify 31-day table + header + footer fits comfortably inside A4 portrait printable height (841.89pt)
-  const printableHeight =
-    841.89 - sideBySide.pagePaddingTop - sideBySide.pagePaddingBottom
+  // Verify 31-day table + header + footer fits inside even the shortest paper height (Short = 792pt)
+  const shortPrintableHeight =
+    DTR_PAPER_SIZE_PRESETS.short.heightPt -
+    sideBySide.pagePaddingTop -
+    sideBySide.pagePaddingBottom
   const estimated31RowHeight =
     31 * (sideBySide.spacing.rowMinHeight + sideBySide.spacing.rowPaddingVertical * 2) +
     sideBySide.spacing.totalRowMinHeight +
     180
   assert.ok(
-    estimated31RowHeight < printableHeight,
-    `Estimated 31-day side-by-side height (${estimated31RowHeight}) must fit within ${printableHeight}pt`,
+    estimated31RowHeight < shortPrintableHeight,
+    `Estimated 31-day side-by-side height (${estimated31RowHeight}) must fit within ${shortPrintableHeight}pt`,
   )
 })
 
@@ -267,6 +276,20 @@ test('SET_PDF_LAYOUT updates and retains pdfLayout in AppState', () => {
 
   const cleared = appStateReducer(updated, { type: 'CLEAR_SESSION' })
   assert.equal(cleared.pdfLayout, 'side_by_side')
+})
+
+test('SET_PAPER_SIZE updates and retains paperSize in AppState', () => {
+  const initial = createInitialAppState()
+  assert.equal(initial.paperSize, 'a4')
+
+  const shortState = appStateReducer(initial, { type: 'SET_PAPER_SIZE', payload: 'short' })
+  assert.equal(shortState.paperSize, 'short')
+
+  const longState = appStateReducer(shortState, { type: 'SET_PAPER_SIZE', payload: 'long' })
+  assert.equal(longState.paperSize, 'long')
+
+  const cleared = appStateReducer(longState, { type: 'CLEAR_SESSION' })
+  assert.equal(cleared.paperSize, 'long')
 })
 
 test('multi-month employee records pair Month 1 + Month 2 on page 1 and Month 3 + Month 4 (or blank) on page 2', () => {

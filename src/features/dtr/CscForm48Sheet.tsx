@@ -26,13 +26,29 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
       doc.transformationConfig,
     )
     const isCompact = variant === 'side_by_side'
+    const colWidths =
+      timeColumns.length === 2
+        ? {
+            day: '9%',
+            time: '24%',
+            utHours: '13%',
+            utMinutes: '14%',
+            totalHours: '16%',
+          }
+        : {
+            day: '7%',
+            time: '14.5%',
+            utHours: '10.5%',
+            utMinutes: '11.5%',
+            totalHours: '13%',
+          }
 
     return (
       <div
         ref={ref}
         className={
           isCompact
-            ? 'w-full bg-white text-slate-950'
+            ? 'box-border w-full bg-white text-slate-950'
             : 'csc-form-48-sheet mx-auto w-full max-w-[780px] rounded-sm border border-slate-300 bg-white p-6 text-slate-950 shadow-sm print:max-w-none print:rounded-none print:border-0 print:p-4 print:shadow-none'
         }
       >
@@ -59,7 +75,13 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
         <div className="mt-3 space-y-1.5 text-xs">
           <div className="flex flex-wrap items-baseline gap-2">
             <span className="italic text-slate-700">For the month of</span>
-            <span className="min-w-[180px] flex-1 border-b border-slate-900 px-2 font-semibold">
+            <span
+              className={
+                isCompact
+                  ? 'min-w-0 flex-1 border-b border-slate-900 px-1.5 font-semibold'
+                  : 'min-w-[180px] flex-1 border-b border-slate-900 px-2 font-semibold'
+              }
+            >
               {doc.monthLabel}
             </span>
           </div>
@@ -68,19 +90,30 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
             Format: {DTR_FORMAT_LABELS[doc.format]}
           </div>
 
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-            <div className="flex items-baseline gap-1.5">
-              <span className="italic text-slate-700">Official hours for arrival and departure</span>
-            </div>
-            <div className="grid  items-baseline gap-3">
-              <span className="whitespace-nowrap text-[11px]">
+          <div
+            className={
+              isCompact
+                ? 'flex flex-col gap-0.5'
+                : 'flex flex-row flex-wrap items-baseline justify-between gap-2'
+            }
+          >
+            <span className="italic text-slate-700">Official hours for arrival and departure</span>
+            <div className="flex flex-row flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <span className={isCompact ? 'whitespace-nowrap text-[10px]' : 'whitespace-nowrap text-[11px]'}>
                 Regular days:{' '}
                 <span className="border-b border-slate-700 px-1 font-medium tabular-nums">
                   {regularScheduleText}
                 </span>
               </span>
-              <span className="whitespace-nowrap text-[11px]">
-                Saturdays: <span className="inline-block w-14 border-b border-slate-700" />
+              <span className={isCompact ? 'whitespace-nowrap text-[10px]' : 'whitespace-nowrap text-[11px]'}>
+                Saturdays:{' '}
+                <span
+                  className={
+                    isCompact
+                      ? 'inline-block w-10 border-b border-slate-700'
+                      : 'inline-block w-14 border-b border-slate-700'
+                  }
+                />
               </span>
             </div>
           </div>
@@ -90,15 +123,24 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
         <table
           className={
             isCompact
-              ? 'mt-2 w-full border-collapse border border-slate-900 text-center text-[9.5px] tabular-nums'
-              : 'mt-3 w-full border-collapse border border-slate-900 text-center text-[11px] tabular-nums'
+              ? 'mt-2 w-full table-fixed border-collapse border border-slate-900 text-center text-[8.5px] tabular-nums'
+              : 'mt-3 w-full table-fixed border-collapse border border-slate-900 text-center text-[11px] tabular-nums'
           }
         >
+          <colgroup>
+            <col style={{ width: colWidths.day }} />
+            {timeColumns.map((column) => (
+              <col key={column.key} style={{ width: colWidths.time }} />
+            ))}
+            <col style={{ width: colWidths.utHours }} />
+            <col style={{ width: colWidths.utMinutes }} />
+            <col style={{ width: colWidths.totalHours }} />
+          </colgroup>
           <thead>
             <tr className="bg-slate-50 print:bg-transparent">
               <th
                 rowSpan={2}
-                className="w-10 border border-slate-900 px-1 py-1 font-semibold"
+                className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5' : 'px-1 py-1'} font-semibold`}
               >
                 Day
               </th>
@@ -106,37 +148,47 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
                 <th
                   key={group.label}
                   colSpan={group.columns.length}
-                  className="border border-slate-900 px-1 py-0.5 font-semibold"
+                  className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5' : 'px-1 py-0.5'} font-semibold`}
                 >
                   {group.label}
                 </th>
               ))}
               <th
                 colSpan={2}
-                className="border border-slate-900 px-1 py-0.5 font-semibold"
+                className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5' : 'px-1 py-0.5'} font-semibold`}
               >
                 UNDERTIME
               </th>
               <th
                 rowSpan={2}
-                className="w-16 border border-slate-900 px-1 py-1 font-semibold"
+                className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5 leading-tight' : 'px-1 py-1'} font-semibold`}
               >
                 Total Hours
               </th>
             </tr>
-            <tr className="bg-slate-50 text-[10px] print:bg-transparent">
+            <tr
+              className={
+                isCompact
+                  ? 'bg-slate-50 text-[7.5px] print:bg-transparent'
+                  : 'bg-slate-50 text-[10px] print:bg-transparent'
+              }
+            >
               {timeColumns.map((column) => (
                 <th
                   key={column.key}
-                  className="border border-slate-900 px-1 py-0.5 font-medium"
+                  className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5' : 'px-1 py-0.5'} font-medium`}
                 >
                   {column.label}
                 </th>
               ))}
-              <th className="w-[10%] border border-slate-900 px-1 py-0.5 font-medium">
+              <th
+                className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5' : 'px-1 py-0.5'} font-medium`}
+              >
                 Hours
               </th>
-              <th className="w-[10%] border border-slate-900 px-1 py-0.5 font-medium">
+              <th
+                className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5' : 'px-1 py-0.5'} font-medium`}
+              >
                 Minutes
               </th>
             </tr>
@@ -150,7 +202,7 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
                   : row.isWeekend
                     ? 'bg-slate-50/60 print:bg-transparent'
                     : ''
-              const cellPy = isCompact ? 'py-[1.5px]' : 'py-[2px]'
+              const cellPad = isCompact ? 'px-0.5 py-[1.5px]' : 'px-1 py-[2px]'
 
               return (
                 <tr
@@ -159,30 +211,29 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
                   title={row.warningMessage}
                 >
                   <td
-                    className={`border border-slate-900 px-1 ${cellPy} font-medium ${row.isValidDayOfMonth ? '' : 'text-slate-400 print:text-slate-500'
-                      }`}
+                    className={`border border-slate-900 ${cellPad} font-medium ${row.isValidDayOfMonth ? '' : 'text-slate-400 print:text-slate-500'}`}
                   >
                     {row.day}
                   </td>
                   {timeColumns.map((column) => (
                     <td
                       key={column.key}
-                      className={`border border-slate-900 px-1 ${cellPy}`}
+                      className={`border border-slate-900 ${cellPad}`}
                     >
                       {row[column.key]}
                     </td>
                   ))}
-                  <td className={`border border-slate-900 px-1 ${cellPy}`}>
+                  <td className={`border border-slate-900 ${cellPad}`}>
                     {row.undertimeHours !== null && row.totalUndertimeMinutes > 0
                       ? row.undertimeHours
                       : ''}
                   </td>
-                  <td className={`border border-slate-900 px-1 ${cellPy}`}>
+                  <td className={`border border-slate-900 ${cellPad}`}>
                     {row.undertimeMinutes !== null && row.totalUndertimeMinutes > 0
                       ? row.undertimeMinutes
                       : ''}
                   </td>
-                  <td className={`border border-slate-900 px-1 ${cellPy}`}>
+                  <td className={`border border-slate-900 ${cellPad}`}>
                     {formatDtrWorkedHours(row.workedHours)}
                   </td>
                 </tr>
@@ -193,19 +244,19 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
             <tr className="font-bold">
               <td
                 colSpan={timeColumns.length + 1}
-                className="border border-slate-900 px-2 py-1 text-right uppercase tracking-wide"
+                className={`border border-slate-900 ${isCompact ? 'px-1 py-0.5' : 'px-2 py-1'} text-right uppercase tracking-wide`}
               >
                 Total
               </td>
-              <td className="border border-slate-900 px-1 py-1">
+              <td className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5' : 'px-1 py-1'}`}>
                 {doc.totalUndertimeHours > 0 || doc.totalUndertimeMinutes > 0
                   ? doc.totalUndertimeHours
                   : 0}
               </td>
-              <td className="border border-slate-900 px-1 py-1">
+              <td className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5' : 'px-1 py-1'}`}>
                 {doc.totalUndertimeMinutes}
               </td>
-              <td className="border border-slate-900 px-1 py-1">
+              <td className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5' : 'px-1 py-1'}`}>
                 {formatDtrWorkedHours(doc.totalWorkedHours)}
               </td>
             </tr>

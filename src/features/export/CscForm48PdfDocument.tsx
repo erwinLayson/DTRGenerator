@@ -8,8 +8,11 @@ import {
 } from '../dtr/cscForm48.ts'
 import {
   chunkDocumentsForPdfLayout,
+  DEFAULT_PAPER_SIZE,
   DEFAULT_PDF_LAYOUT,
+  DTR_PAPER_SIZE_PRESETS,
   DTR_PDF_LAYOUT_PRESETS,
+  type DtrPaperSize,
   type DtrPdfLayout,
   type DtrPdfLayoutPreset,
 } from './pdfLayoutConfig.ts'
@@ -470,27 +473,30 @@ export function CscForm48PdfSheetContent({ doc, styles }: CscForm48PdfSheetConte
 interface CscForm48PdfDocumentProps {
   documents: CscForm48Document[]
   layout?: DtrPdfLayout
+  paperSize?: DtrPaperSize
 }
 
 export function CscForm48PdfDocument({
   documents,
   layout = DEFAULT_PDF_LAYOUT,
+  paperSize = DEFAULT_PAPER_SIZE,
 }: CscForm48PdfDocumentProps) {
   const preset = DTR_PDF_LAYOUT_PRESETS[layout]
+  const paperPreset = DTR_PAPER_SIZE_PRESETS[paperSize]
   const styles = LAYOUT_STYLES[layout]
   const pageChunks = chunkDocumentsForPdfLayout(documents, layout)
 
   return (
     <Document title="CSC Form No. 48 Daily Time Record">
       {pageChunks.map((chunk, pageIndex) => {
-        const pageKey = `${layout}-p${pageIndex}-${chunk
+        const pageKey = `${layout}-${paperSize}-p${pageIndex}-${chunk
           .map((d) => `${d.employee.id}-${d.year}-${d.month}`)
           .join('__')}`
 
         return (
           <Page
             key={pageKey}
-            size={preset.paperSize}
+            size={paperPreset.pdfPageSize}
             orientation={preset.orientation}
             style={styles.page}
           >

@@ -30,7 +30,7 @@ import { useAppState } from '../../hooks/useAppState.ts'
 import { formatFileSize, formatTimeDisplay, formatTimestamp } from '../../utils/format.ts'
 import { hasConfiguredLunch } from '../attendance/attendanceProcessing.ts'
 import { DTR_FORMAT_LABELS } from '../dtr/cscForm48.ts'
-import { DTR_PDF_LAYOUT_PRESETS } from '../export/index.ts'
+import { DTR_PAPER_SIZE_PRESETS, DTR_PDF_LAYOUT_PRESETS } from '../export/index.ts'
 
 export function DashboardPage() {
   const { state } = useAppState()
@@ -318,9 +318,10 @@ export function DashboardPage() {
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2 py-2">
-                  <dt className="text-slate-500">PDF Layout</dt>
+                  <dt className="text-slate-500">PDF Layout &amp; Paper</dt>
                   <dd className="font-medium text-slate-900">
-                    {DTR_PDF_LAYOUT_PRESETS[state.pdfLayout].shortLabel}
+                    {DTR_PDF_LAYOUT_PRESETS[state.pdfLayout].shortLabel} •{' '}
+                    {DTR_PAPER_SIZE_PRESETS[state.paperSize].shortLabel}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2 py-2">

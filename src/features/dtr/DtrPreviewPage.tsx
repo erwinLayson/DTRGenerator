@@ -30,6 +30,7 @@ import { useAppState } from '../../hooks/useAppState.ts'
 import { useToast } from '../../hooks/useToast.ts'
 import type {
   AttendanceTransformationMode,
+  DtrPaperSize,
   DtrPdfLayout,
 } from '../../types/index.ts'
 import {
@@ -43,6 +44,7 @@ import {
   buildPdfLayoutPageSummary,
   chunkDocumentsForPdfLayout,
   createTrackedPdfObjectUrl,
+  DTR_PAPER_SIZE_PRESETS,
   DTR_PDF_LAYOUT_PRESETS,
   generateCscForm48PdfBlob,
   triggerBlobDownload,
@@ -216,11 +218,12 @@ export function DtrPreviewPage() {
       : allMonthsDtrDocuments
 
   const activePreviewSummary = useMemo(
-    () => buildPdfLayoutPageSummary(activePreviewDocuments, state.pdfLayout),
-    [activePreviewDocuments, state.pdfLayout],
+    () => buildPdfLayoutPageSummary(activePreviewDocuments, state.pdfLayout, state.paperSize),
+    [activePreviewDocuments, state.pdfLayout, state.paperSize],
   )
 
   const selectedLayoutPreset = DTR_PDF_LAYOUT_PRESETS[state.pdfLayout]
+  const selectedPaperPreset = DTR_PAPER_SIZE_PRESETS[state.paperSize]
 
   const sideBySideMonthPages = useMemo(
     () => chunkDocumentsForPdfLayout(allMonthsDtrDocuments, 'side_by_side'),
@@ -244,7 +247,7 @@ export function DtrPreviewPage() {
 
   const handlePrint = useReactToPrint({
     contentRef: printRef,
-    pageStyle: '@page { size: A4 portrait; margin: 10mm; }',
+    pageStyle: `@page { size: ${selectedPaperPreset.cssPageSize}; margin: 10mm; }`,
     documentTitle: selectedEmployee
       ? buildDtrPdfFileName(
           selectedEmployee.name,
@@ -264,12 +267,16 @@ export function DtrPreviewPage() {
   }, [dispatch])
 
   const renderPreviewBlob = useCallback(
-    async (docs: typeof activePreviewDocuments, layout: DtrPdfLayout) => {
+    async (
+      docs: typeof activePreviewDocuments,
+      layout: DtrPdfLayout,
+      paperSize: DtrPaperSize,
+    ) => {
       if (docs.length === 0) return
       const requestSeq = ++previewRequestSeqRef.current
       setIsGeneratingPdf(true)
       try {
-        const blob = await generateCscForm48PdfBlob(docs, layout)
+        const blob = await generateCscForm48PdfBlob(docs, layout, paperSize)
         if (requestSeq !== previewRequestSeqRef.current) return
         if (pdfPreviewUrlRef.current) {
           dispatch({ type: 'REVOKE_OBJECT_URL', payload: pdfPreviewUrlRef.current })
@@ -299,7 +306,14 @@ export function DtrPreviewPage() {
   const handleLayoutChange = (nextLayout: DtrPdfLayout) => {
     dispatch({ type: 'SET_PDF_LAYOUT', payload: nextLayout })
     if (isPdfPreviewOpen) {
-      void renderPreviewBlob(activePreviewDocuments, nextLayout)
+      void renderPreviewBlob(activePreviewDocuments, nextLayout, state.paperSize)
+    }
+  }
+
+  const handlePaperSizeChange = (nextPaperSize: DtrPaperSize) => {
+    dispatch({ type: 'SET_PAPER_SIZE', payload: nextPaperSize })
+    if (isPdfPreviewOpen) {
+      void renderPreviewBlob(activePreviewDocuments, state.pdfLayout, nextPaperSize)
     }
   }
 
@@ -308,7 +322,7 @@ export function DtrPreviewPage() {
     const docs =
       nextScope === 'all_employees_month' ? allEmployeesDtrDocuments : allMonthsDtrDocuments
     if (isPdfPreviewOpen) {
-      void renderPreviewBlob(docs, state.pdfLayout)
+      void renderPreviewBlob(docs, state.pdfLayout, state.paperSize)
     }
   }
 
@@ -316,16 +330,24 @@ export function DtrPreviewPage() {
     if (!selectedEmployee || allMonthsDtrDocuments.length === 0) return
     setIsGeneratingPdf(true)
     try {
-      const blob = await generateCscForm48PdfBlob(allMonthsDtrDocuments, state.pdfLayout)
+      const blob = await generateCscForm48PdfBlob(
+        allMonthsDtrDocuments,
+        state.pdfLayout,
+        state.paperSize,
+      )
       const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
         dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
       )
       const fileName = buildDtrAllMonthsPdfFileName(selectedEmployee.name)
       triggerBlobDownload(url, fileName)
-      const pageSummary = buildPdfLayoutPageSummary(allMonthsDtrDocuments, state.pdfLayout)
+      const pageSummary = buildPdfLayoutPageSummary(
+        allMonthsDtrDocuments,
+        state.pdfLayout,
+        state.paperSize,
+      )
       showToast({
         title: 'PDF downloaded',
-        description: `Saved ${fileName} (${allMonthsDtrDocuments.length} month(s), ${pageSummary.pageCount} page(s) in ${selectedLayoutPreset.shortLabel})`,
+        description: `Saved ${fileName} (${allMonthsDtrDocuments.length} month(s), ${pageSummary.pageCount} page(s) • ${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel})`,
         variant: 'success',
       })
     } catch (error) {
@@ -345,23 +367,31 @@ export function DtrPreviewPage() {
     if (docs.length === 0) return
     setPdfPreviewScope(scope)
     setIsPdfPreviewOpen(true)
-    void renderPreviewBlob(docs, state.pdfLayout)
+    void renderPreviewBlob(docs, state.pdfLayout, state.paperSize)
   }
 
   const handleBatchExportPdf = async () => {
     if (allEmployeesDtrDocuments.length === 0) return
     setIsGeneratingPdf(true)
     try {
-      const blob = await generateCscForm48PdfBlob(allEmployeesDtrDocuments, state.pdfLayout)
+      const blob = await generateCscForm48PdfBlob(
+        allEmployeesDtrDocuments,
+        state.pdfLayout,
+        state.paperSize,
+      )
       const url = createTrackedPdfObjectUrl(blob, (createdUrl) =>
         dispatch({ type: 'REGISTER_OBJECT_URL', payload: createdUrl }),
       )
       const fileName = buildBatchDtrPdfFileName(state.dtrPeriod.year, state.dtrPeriod.month)
       triggerBlobDownload(url, fileName)
-      const pageSummary = buildPdfLayoutPageSummary(allEmployeesDtrDocuments, state.pdfLayout)
+      const pageSummary = buildPdfLayoutPageSummary(
+        allEmployeesDtrDocuments,
+        state.pdfLayout,
+        state.paperSize,
+      )
       showToast({
         title: 'Batch PDF downloaded',
-        description: `Exported ${allEmployeesDtrDocuments.length} employee DTR(s) across ${pageSummary.pageCount} page(s) (${selectedLayoutPreset.shortLabel}) to ${fileName}.`,
+        description: `Exported ${allEmployeesDtrDocuments.length} employee DTR(s) across ${pageSummary.pageCount} page(s) (${selectedPaperPreset.shortLabel} ${selectedLayoutPreset.shortLabel}) to ${fileName}.`,
         variant: 'success',
       })
     } catch (error) {
@@ -476,7 +506,7 @@ export function DtrPreviewPage() {
           description="Configure the employee, covered month, DTR display format, and PDF arrangement."
         >
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <label className="block text-xs">
                 <span className="mb-1.5 block font-medium text-slate-700">Employee</span>
                 <select
@@ -578,6 +608,22 @@ export function DtrPreviewPage() {
                   ))}
                 </select>
               </label>
+
+              <label className="block text-xs">
+                <span className="mb-1.5 block font-medium text-slate-700">Paper Size</span>
+                <select
+                  aria-label="Paper Size"
+                  value={state.paperSize}
+                  onChange={(e) => handlePaperSizeChange(e.target.value as DtrPaperSize)}
+                  className="w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                >
+                  {Object.values(DTR_PAPER_SIZE_PRESETS).map((paper) => (
+                    <option key={paper.id} value={paper.id}>
+                      {paper.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             <div className="flex flex-col gap-3 border-t border-slate-200 pt-3 sm:flex-row sm:items-center sm:justify-between">
@@ -631,7 +677,7 @@ export function DtrPreviewPage() {
                 </label>
 
                 <span className="text-[11px] text-slate-500">
-                  {selectedLayoutPreset.description}
+                  {selectedPaperPreset.label} • {selectedLayoutPreset.description}
                 </span>
               </div>
 
@@ -739,7 +785,7 @@ export function DtrPreviewPage() {
                     : `${selectedEmployee?.name} — ${allMonthsDtrDocuments.length} month(s)`}{' '}
                   · {activePreviewSummary.pageCount}{' '}
                   {activePreviewSummary.pageCount === 1 ? 'page' : 'pages'} (
-                  {selectedLayoutPreset.label})
+                  {selectedPaperPreset.shortLabel} · {selectedLayoutPreset.shortLabel})
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -769,6 +815,18 @@ export function DtrPreviewPage() {
                   {Object.values(DTR_PDF_LAYOUT_PRESETS).map((preset) => (
                     <option key={preset.id} value={preset.id}>
                       {preset.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Preview paper size"
+                  value={state.paperSize}
+                  onChange={(e) => handlePaperSizeChange(e.target.value as DtrPaperSize)}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                >
+                  {Object.values(DTR_PAPER_SIZE_PRESETS).map((paper) => (
+                    <option key={paper.id} value={paper.id}>
+                      {paper.label}
                     </option>
                   ))}
                 </select>
@@ -824,10 +882,14 @@ export function DtrPreviewPage() {
             title="Printable Document Preview"
             description={
               state.pdfLayout === 'side_by_side'
-                ? `${sideBySideMonthPages.length} A4 portrait page(s) arranged in 1 × 2 side-by-side pairs.`
-                : `Single A4 portrait sheet for ${selectedEmployee.name} (${dtrDocument.monthLabel}).`
+                ? `${sideBySideMonthPages.length} ${selectedPaperPreset.shortLabel} portrait page(s) arranged in 1 × 2 side-by-side pairs.`
+                : `Single ${selectedPaperPreset.shortLabel} portrait sheet for ${selectedEmployee.name} (${dtrDocument.monthLabel}).`
             }
-            actions={<Badge variant="neutral">{selectedLayoutPreset.label}</Badge>}
+            actions={
+              <Badge variant="neutral">
+                {selectedPaperPreset.shortLabel} • {selectedLayoutPreset.shortLabel}
+              </Badge>
+            }
           />
         </div>
 
@@ -837,18 +899,19 @@ export function DtrPreviewPage() {
               {sideBySideMonthPages.map((pair, pageIndex) => (
                 <div
                   key={`sheet-pair-${pageIndex}-${pair.map((d) => `${d.year}-${d.month}`).join('-')}`}
-                  className="csc-form-48-sheet mx-auto w-full max-w-[820px] rounded-sm border border-slate-300 bg-white p-4 shadow-sm print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none"
+                  className="csc-form-48-sheet mx-auto w-full max-w-[820px] rounded-sm border border-slate-300 bg-white p-4 shadow-sm print:w-full print:max-w-none print:rounded-none print:border-0 print:px-0.5 print:py-0 print:shadow-none"
                 >
                   <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-1 text-[11px] text-slate-500 print:hidden">
                     <span>
-                      Page {pageIndex + 1} of {sideBySideMonthPages.length} (A4 Portrait · 1 × 2)
+                      Page {pageIndex + 1} of {sideBySideMonthPages.length} (
+                      {selectedPaperPreset.shortLabel} Portrait · 1 × 2)
                     </span>
                     <span>
                       {pair.map((d) => d.monthLabel).join('  |  ')}
                       {pair.length === 1 ? '  |  Blank' : ''}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 print:grid-cols-2 print:gap-3">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 print:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] print:gap-3">
                     <div className="min-w-0">
                       <CscForm48Sheet document={pair[0]} variant="side_by_side" />
                     </div>

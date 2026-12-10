@@ -279,6 +279,8 @@ export interface SessionMeta {
 
 export type DtrPdfLayout = 'single' | 'side_by_side'
 
+export type DtrPaperSize = 'a4' | 'short' | 'long'
+
 export interface AppState {
   workbooks: UploadedWorkbook[]
   activeWorkbookId: string | null
@@ -290,6 +292,7 @@ export interface AppState {
   attendanceRecords: AttendanceDayRecord[]
   transformationConfig: AttendanceTransformationConfig
   pdfLayout: DtrPdfLayout
+  paperSize: DtrPaperSize
   dtrPeriod: DtrPeriodSelection
   scheduleConfig: ScheduleConfig
   objectUrls: string[]

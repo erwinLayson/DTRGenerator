@@ -1,13 +1,59 @@
 import type { CscForm48Document } from '../dtr/cscForm48.ts'
 
 export type DtrPdfLayout = 'single' | 'side_by_side'
+export type DtrPaperSize = 'a4' | 'short' | 'long'
+
+export interface DtrPaperSizePreset {
+  id: DtrPaperSize
+  label: string
+  shortLabel: string
+  description: string
+  pdfPageSize: 'A4' | 'LETTER' | 'FOLIO'
+  cssPageSize: string
+  widthPt: number
+  heightPt: number
+}
+
+export const DEFAULT_PAPER_SIZE: DtrPaperSize = 'a4'
+
+export const DTR_PAPER_SIZE_PRESETS: Record<DtrPaperSize, DtrPaperSizePreset> = {
+  a4: {
+    id: 'a4',
+    label: 'A4 (210 × 297 mm)',
+    shortLabel: 'A4',
+    description: 'Standard A4 bond paper (8.27" × 11.69").',
+    pdfPageSize: 'A4',
+    cssPageSize: 'A4 portrait',
+    widthPt: 595.28,
+    heightPt: 841.89,
+  },
+  short: {
+    id: 'short',
+    label: 'Short (8.5" × 11")',
+    shortLabel: 'Short',
+    description: 'Short bond paper / Letter (8.5" × 11").',
+    pdfPageSize: 'LETTER',
+    cssPageSize: 'letter portrait',
+    widthPt: 612,
+    heightPt: 792,
+  },
+  long: {
+    id: 'long',
+    label: 'Long (8.5" × 13")',
+    shortLabel: 'Long',
+    description: 'Long bond paper / Folio (8.5" × 13").',
+    pdfPageSize: 'FOLIO',
+    cssPageSize: '8.5in 13in',
+    widthPt: 612,
+    heightPt: 936,
+  },
+}
 
 export interface DtrPdfLayoutPreset {
   id: DtrPdfLayout
   label: string
   shortLabel: string
   description: string
-  paperSize: 'A4'
   orientation: 'portrait' | 'landscape'
   copiesPerPage: 1 | 2
   pagePaddingTop: number
@@ -63,15 +109,14 @@ export const DEFAULT_PDF_LAYOUT: DtrPdfLayout = 'single'
 export const DTR_PDF_LAYOUT_PRESETS: Record<DtrPdfLayout, DtrPdfLayoutPreset> = {
   single: {
     id: 'single',
-    label: 'Single (1 × 1) — A4 Portrait',
+    label: 'Single (1 × 1)',
     shortLabel: 'Single (1 × 1)',
-    description: 'One Daily Time Record centered on an A4 portrait page.',
-    paperSize: 'A4',
+    description: 'One Daily Time Record centered on the selected portrait paper.',
     orientation: 'portrait',
     copiesPerPage: 1,
-    pagePaddingTop: 26,
-    pagePaddingBottom: 24,
-    pagePaddingHorizontal: 38,
+    pagePaddingTop: 22,
+    pagePaddingBottom: 20,
+    pagePaddingHorizontal: 36,
     columnGap: 0,
     columnWidths: {
       day: '8%',
@@ -100,32 +145,31 @@ export const DTR_PDF_LAYOUT_PRESETS: Record<DtrPdfLayout, DtrPdfLayoutPreset> = 
     },
     spacing: {
       titleMarginTop: 2,
-      nameMarginTop: 8,
+      nameMarginTop: 7,
       nameWidth: '76%',
-      metaMarginTop: 8,
-      scheduleMarginTop: 5,
-      tableMarginTop: 8,
-      rowMinHeight: 14.5,
-      rowPaddingVertical: 1.5,
-      totalRowMinHeight: 16,
-      certMarginTop: 8,
-      certLineHeight: 1.35,
-      sigMarginTop: 16,
+      metaMarginTop: 7,
+      scheduleMarginTop: 4,
+      tableMarginTop: 7,
+      rowMinHeight: 13.6,
+      rowPaddingVertical: 1.2,
+      totalRowMinHeight: 15.5,
+      certMarginTop: 7,
+      certLineHeight: 1.3,
+      sigMarginTop: 14,
       sigBoxWidth: 190,
-      verifiedMarginTop: 10,
-      verifiedPaddingTop: 5,
+      verifiedMarginTop: 8,
+      verifiedPaddingTop: 4,
     },
   },
   side_by_side: {
     id: 'side_by_side',
-    label: 'Side-by-Side (1 × 2) — A4 Portrait',
+    label: 'Side-by-Side (1 × 2)',
     shortLabel: 'Side-by-Side (1 × 2)',
-    description: 'Two Daily Time Records placed side by side on an A4 portrait page.',
-    paperSize: 'A4',
+    description: 'Two Daily Time Records side by side on the selected portrait paper.',
     orientation: 'portrait',
     copiesPerPage: 2,
-    pagePaddingTop: 22,
-    pagePaddingBottom: 20,
+    pagePaddingTop: 20,
+    pagePaddingBottom: 18,
     pagePaddingHorizontal: 18,
     columnGap: 16,
     columnWidths: {
@@ -155,20 +199,20 @@ export const DTR_PDF_LAYOUT_PRESETS: Record<DtrPdfLayout, DtrPdfLayoutPreset> = 
     },
     spacing: {
       titleMarginTop: 1,
-      nameMarginTop: 6,
+      nameMarginTop: 5,
       nameWidth: '86%',
-      metaMarginTop: 6,
-      scheduleMarginTop: 4,
-      tableMarginTop: 6,
-      rowMinHeight: 13.5,
-      rowPaddingVertical: 1.2,
-      totalRowMinHeight: 15,
-      certMarginTop: 7,
-      certLineHeight: 1.25,
-      sigMarginTop: 12,
+      metaMarginTop: 5,
+      scheduleMarginTop: 3.5,
+      tableMarginTop: 5,
+      rowMinHeight: 13,
+      rowPaddingVertical: 1,
+      totalRowMinHeight: 14.5,
+      certMarginTop: 6,
+      certLineHeight: 1.22,
+      sigMarginTop: 11,
       sigBoxWidth: 140,
-      verifiedMarginTop: 7,
-      verifiedPaddingTop: 4,
+      verifiedMarginTop: 6,
+      verifiedPaddingTop: 3.5,
     },
   },
 }
@@ -191,7 +235,8 @@ export function chunkDocumentsForPdfLayout(
 
 export interface PdfLayoutPageSummary {
   layout: DtrPdfLayout
-  paperSize: 'A4'
+  paperSize: DtrPaperSize
+  pdfPageSize: 'A4' | 'LETTER' | 'FOLIO'
   orientation: 'portrait' | 'landscape'
   copiesPerPage: 1 | 2
   pageCount: number
@@ -204,12 +249,15 @@ export interface PdfLayoutPageSummary {
 export function buildPdfLayoutPageSummary(
   documents: CscForm48Document[],
   layout: DtrPdfLayout,
+  paperSize: DtrPaperSize = DEFAULT_PAPER_SIZE,
 ): PdfLayoutPageSummary {
   const preset = DTR_PDF_LAYOUT_PRESETS[layout]
+  const paperPreset = DTR_PAPER_SIZE_PRESETS[paperSize]
   const chunks = chunkDocumentsForPdfLayout(documents, layout)
   return {
     layout,
-    paperSize: preset.paperSize,
+    paperSize,
+    pdfPageSize: paperPreset.pdfPageSize,
     orientation: preset.orientation,
     copiesPerPage: preset.copiesPerPage,
     pageCount: chunks.length,

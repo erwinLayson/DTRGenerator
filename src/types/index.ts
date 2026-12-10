@@ -10,6 +10,7 @@ export type {
   ColumnMapping,
   CscSlotOverrides,
   DtrDisplayFormat,
+  DtrPaperSize,
   DtrPdfLayout,
   DtrPeriodSelection,
   Employee,
