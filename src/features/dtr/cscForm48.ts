@@ -16,6 +16,16 @@ import {
   hasConfiguredLunch,
 } from '../attendance/attendanceProcessing.ts'
 
+export const CSC_FORM_48_FONT_FAMILY = {
+  css: 'Helvetica, Arial, sans-serif',
+  pdf: 'Helvetica',
+} as const
+
+export const CSC_FORM_48_FONT_WEIGHT = {
+  regular: 400,
+  bold: 700,
+} as const
+
 export interface UndertimeResult {
   totalMinutes: number
   hours: number

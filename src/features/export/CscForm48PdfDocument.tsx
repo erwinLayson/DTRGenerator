@@ -1,6 +1,8 @@
 import { Document, Page, StyleSheet, Text, View } from '@react-pdf/renderer'
 import type { CscForm48Document } from '../dtr/cscForm48.ts'
 import {
+  CSC_FORM_48_FONT_FAMILY,
+  CSC_FORM_48_FONT_WEIGHT,
   formatDtrWorkedHours,
   getDtrColumnGroups,
   getDtrExpectedHoursText,
@@ -25,8 +27,9 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       paddingTop: preset.pagePaddingTop,
       paddingBottom: preset.pagePaddingBottom,
       paddingHorizontal: preset.pagePaddingHorizontal,
-      fontFamily: 'Helvetica',
+      fontFamily: CSC_FORM_48_FONT_FAMILY.pdf,
       fontSize: t.cell,
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.regular,
       color: '#0f172a',
       backgroundColor: '#ffffff',
     },
@@ -54,7 +57,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
     },
     title: {
       fontSize: t.title,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
       letterSpacing: isSideBySide ? 1.1 : 1.5,
     },
     subtitle: {
@@ -73,7 +76,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       paddingBottom: isSideBySide ? 1.5 : 2,
       textAlign: 'center',
       fontSize: t.name,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
     },
     nameCaption: {
       fontSize: t.nameCaption,
@@ -107,7 +110,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       paddingHorizontal: 4,
       paddingBottom: 1,
       fontSize: t.meta,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
     },
     scheduleRow: {
       marginTop: s.scheduleMarginTop,
@@ -119,7 +122,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
     },
     scheduleRight: {
       flexShrink: 0,
-      minWidth: isSideBySide ? 92 : 130,
+      minWidth: isSideBySide ? 128 : 180,
       alignItems: 'stretch',
       gap: 1.5,
     },
@@ -138,7 +141,8 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       flex: 1,
       fontSize: t.schedule,
       color: '#0f172a',
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
+      whiteSpace: 'nowrap',
       textAlign: 'center',
       borderBottomWidth: 0.75,
       borderBottomColor: '#334155',
@@ -195,11 +199,11 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
     },
     dayHeaderText: {
       fontSize: t.cell,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
     },
     totalHoursHeaderText: {
       fontSize: t.subHeader,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
       textAlign: 'center',
     },
     groupTopHeader: {
@@ -208,7 +212,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       paddingVertical: isSideBySide ? 1 : 2,
       textAlign: 'center',
       fontSize: t.groupHeader,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
     },
     subHeaderRow: {
       flexDirection: 'row',
@@ -220,14 +224,14 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       paddingVertical: isSideBySide ? 1 : 1.5,
       textAlign: 'center',
       fontSize: t.subHeader,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
     },
     subHeaderCellRight: {
       flex: 1,
       paddingVertical: isSideBySide ? 1 : 1.5,
       textAlign: 'center',
       fontSize: t.subHeader,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
     },
     cellTime: {
       flex: 1,
@@ -277,11 +281,11 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
     },
     totalLabelText: {
       fontSize: t.total,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
     },
     totalValueText: {
       fontSize: t.total,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
     },
     inferredNote: {
       marginTop: isSideBySide ? 2.5 : 4,
@@ -309,7 +313,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       paddingBottom: 1.5,
       textAlign: 'center',
       fontSize: t.sig,
-      fontWeight: 'bold',
+      fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
     },
     sigCaption: {
       marginTop: 1.5,
