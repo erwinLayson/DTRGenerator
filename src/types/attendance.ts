@@ -287,6 +287,16 @@ export type CustomDtrGenerationMode = 'manual' | 'automatic'
 
 export type CustomDtrEntrySource = 'blank' | 'manual' | 'auto'
 
+export interface CustomDtrTimeRandomization {
+  enabled: boolean
+  defaultArrival: string
+  arrivalVarianceMinutes: number
+  defaultDeparture: string
+  departureVarianceMinutes: number
+  minWorkingHours: number
+  maxWorkingHours: number
+}
+
 export interface CustomDtrAutoSchedule {
   simpleTimeIn: string
   simpleTimeOut: string
@@ -298,6 +308,8 @@ export interface CustomDtrAutoSchedule {
   workingDays: number[]
   /** ISO YYYY-MM-DD holiday/non-working dates excluded from auto-population */
   excludedDates: string[]
+  /** Optional randomized Time-In / Time-Out settings for automatic generation */
+  randomization?: CustomDtrTimeRandomization
 }
 
 export interface CustomDtrDayEntry {

@@ -647,3 +647,232 @@ test('appStateReducer APPLY_AUTOMATIC_CUSTOM_DTR and CLEAR_ALL_CUSTOM_DTR_ROWS u
   assert.equal(state.customDtrRecords[0].rows[1].status, 'empty');
   assert.equal(state.customDtrRecords[0].rows[0].isManuallyEdited, false);
 });
+
+function seededRandom(seed: number): () => number {
+  let value = seed;
+  return () => {
+    value = (value * 1664525 + 1013904223) % 4294967296;
+    return value / 4294967296;
+  };
+}
+
+const randomizedConfig = {
+  enabled: true,
+  defaultArrival: '08:00',
+  arrivalVarianceMinutes: 30,
+  defaultDeparture: '17:00',
+  departureVarianceMinutes: 30,
+  minWorkingHours: 8,
+  maxWorkingHours: 9,
+};
+
+test('validateCustomAutoSchedule rejects invalid and infeasible randomization settings', () => {
+  const valid = validateCustomAutoSchedule(
+    'simple',
+    {
+      ...DEFAULT_CUSTOM_AUTO_SCHEDULE,
+      randomization: randomizedConfig,
+    },
+    true,
+    '12:00',
+    '13:00',
+    randomizedConfig,
+  );
+  assert.equal(valid.valid, true);
+
+  const minAboveMax = validateCustomAutoSchedule(
+    'simple',
+    DEFAULT_CUSTOM_AUTO_SCHEDULE,
+    true,
+    '12:00',
+    '13:00',
+    { ...randomizedConfig, minWorkingHours: 10, maxWorkingHours: 9 },
+  );
+  assert.equal(minAboveMax.valid, false);
+  assert.ok(minAboveMax.errors.some((err) => /Minimum Working Hours/i.test(err)));
+
+  const negativeVariance = validateCustomAutoSchedule(
+    'simple',
+    DEFAULT_CUSTOM_AUTO_SCHEDULE,
+    true,
+    '12:00',
+    '13:00',
+    { ...randomizedConfig, arrivalVarianceMinutes: -5 },
+  );
+  assert.equal(negativeVariance.valid, false);
+  assert.ok(negativeVariance.errors.some((err) => /non-negative/i.test(err)));
+
+  const unreachableMinimum = validateCustomAutoSchedule(
+    'simple',
+    DEFAULT_CUSTOM_AUTO_SCHEDULE,
+    true,
+    '12:00',
+    '13:00',
+    { ...randomizedConfig, minWorkingHours: 11, maxWorkingHours: 12 },
+  );
+  assert.equal(unreachableMinimum.valid, false);
+  assert.ok(unreachableMinimum.errors.some((err) => /minimum working hours/i.test(err)));
+
+  const exceedsMaximum = validateCustomAutoSchedule(
+    'simple',
+    DEFAULT_CUSTOM_AUTO_SCHEDULE,
+    true,
+    '12:00',
+    '13:00',
+    { ...randomizedConfig, minWorkingHours: 1, maxWorkingHours: 2 },
+  );
+  assert.equal(exceedsMaximum.valid, false);
+  assert.ok(exceedsMaximum.errors.some((err) => /maximum working hours/i.test(err)));
+});
+
+test('applyAutomaticAttendance randomizes times within configured ranges and working-hour limits', () => {
+  const rows = generateCustomDtrRows('2026-09-07', '2026-09-11', [], {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+  });
+
+  const result = applyAutomaticAttendance(rows, {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    autoSchedule: {
+      ...DEFAULT_CUSTOM_AUTO_SCHEDULE,
+      randomization: randomizedConfig,
+    },
+    preserveManualEdits: false,
+    random: seededRandom(42),
+  });
+
+  const workingRows = result.filter((r) => r.status === 'complete');
+  assert.equal(workingRows.length, 5);
+  const combinations = new Set<string>();
+  for (const row of workingRows) {
+    assert.ok(row.amArrival >= '07:30' && row.amArrival <= '08:00');
+    assert.ok(row.pmDeparture >= '17:00' && row.pmDeparture <= '17:30');
+    assert.ok(row.pmDeparture > row.amArrival);
+    assert.ok(row.workedHours !== null && row.workedHours >= 8 && row.workedHours <= 9);
+    assert.equal(row.entrySource, 'auto');
+    assert.equal(row.isManuallyEdited, false);
+    combinations.add(`${row.amArrival}|${row.pmDeparture}`);
+  }
+  assert.equal(combinations.size, 5);
+
+  const resultAgain = applyAutomaticAttendance(rows, {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    autoSchedule: {
+      ...DEFAULT_CUSTOM_AUTO_SCHEDULE,
+      randomization: { ...randomizedConfig, enabled: false },
+    },
+    preserveManualEdits: false,
+  });
+  assert.equal(resultAgain[0].amArrival, '08:00');
+  assert.equal(resultAgain[1].amArrival, '08:00');
+  assert.equal(resultAgain[0].pmDeparture, '17:00');
+  assert.equal(resultAgain[1].pmDeparture, '17:00');
+});
+
+test('randomized full-day generation preserves AM/PM slots and respects working-day exclusions', () => {
+  const rows = generateCustomDtrRows('2026-09-05', '2026-09-11', [], {
+    format: 'full_day',
+    lunchBreakEnabled: false,
+    lunchStart: '',
+    lunchEnd: '',
+  });
+
+  const result = applyAutomaticAttendance(rows, {
+    format: 'full_day',
+    lunchBreakEnabled: false,
+    lunchStart: '',
+    lunchEnd: '',
+    autoSchedule: {
+      ...DEFAULT_CUSTOM_AUTO_SCHEDULE,
+      excludedDates: ['2026-09-09'],
+      randomization: { ...randomizedConfig, minWorkingHours: 7, maxWorkingHours: 9 },
+    },
+    preserveManualEdits: false,
+    random: seededRandom(7),
+  });
+
+  const workingRows = result.filter((r) => r.status === 'complete');
+  assert.equal(workingRows.length, 4);
+  for (const row of workingRows) {
+    assert.ok(row.amArrival >= '07:30' && row.amArrival <= '08:00');
+    assert.equal(row.amDeparture, '12:00');
+    assert.equal(row.pmArrival, '13:00');
+    assert.ok(row.pmDeparture >= '17:00' && row.pmDeparture <= '17:30');
+    assert.ok(row.workedHours !== null && row.workedHours >= 7 && row.workedHours <= 9);
+  }
+  assert.equal(result.find((r) => r.date === '2026-09-05')?.status, 'empty');
+  assert.equal(result.find((r) => r.date === '2026-09-06')?.status, 'empty');
+  assert.equal(result.find((r) => r.date === '2026-09-09')?.status, 'empty');
+});
+
+test('randomized attendance produces zero undertime in generated CSC Form 48 documents', () => {
+  const simpleRows = generateCustomDtrRows('2026-09-07', '2026-09-11', [], {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+  });
+  const simpleGenerated = applyAutomaticAttendance(simpleRows, {
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    autoSchedule: { ...DEFAULT_CUSTOM_AUTO_SCHEDULE, randomization: randomizedConfig },
+    preserveManualEdits: false,
+    random: seededRandom(123),
+  });
+  const simpleRecord: CustomDtrRecord = {
+    id: 'random-simple',
+    employeeName: 'Dela Cruz, Juan M.',
+    startDate: '2026-09-07',
+    endDate: '2026-09-11',
+    format: 'simple',
+    lunchBreakEnabled: true,
+    lunchStart: '12:00',
+    lunchEnd: '13:00',
+    rows: simpleGenerated,
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  const simpleDocs = buildCustomDtrDocuments(simpleRecord, DEFAULT_SCHEDULE_CONFIG);
+  assert.equal(simpleDocs.length, 1);
+  assert.equal(simpleDocs[0].totalUndertimeMinutes, 0);
+  assert.equal(simpleDocs[0].totalUndertimeHours, 0);
+
+  const fullDayRows = generateCustomDtrRows('2026-09-07', '2026-09-11', [], {
+    format: 'full_day',
+    lunchBreakEnabled: false,
+    lunchStart: '',
+    lunchEnd: '',
+  });
+  const fullDayGenerated = applyAutomaticAttendance(fullDayRows, {
+    format: 'full_day',
+    lunchBreakEnabled: false,
+    lunchStart: '',
+    lunchEnd: '',
+    autoSchedule: { ...DEFAULT_CUSTOM_AUTO_SCHEDULE, randomization: randomizedConfig },
+    preserveManualEdits: false,
+    random: seededRandom(321),
+  });
+  const fullDayRecord: CustomDtrRecord = {
+    ...simpleRecord,
+    id: 'random-full-day',
+    format: 'full_day',
+    lunchBreakEnabled: false,
+    lunchStart: '',
+    lunchEnd: '',
+    rows: fullDayGenerated,
+  };
+  const fullDayDocs = buildCustomDtrDocuments(fullDayRecord, DEFAULT_SCHEDULE_CONFIG);
+  assert.equal(fullDayDocs.length, 1);
+  assert.equal(fullDayDocs[0].totalUndertimeMinutes, 0);
+  assert.equal(fullDayDocs[0].totalUndertimeHours, 0);
+});

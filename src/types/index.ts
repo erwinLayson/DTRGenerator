@@ -15,6 +15,7 @@ export type {
   CustomDtrGenerationMode,
   CustomDtrRecord,
   CustomDtrRowStatus,
+  CustomDtrTimeRandomization,
   DtrDisplayFormat,
   DtrPaperSize,
   DtrPdfLayout,

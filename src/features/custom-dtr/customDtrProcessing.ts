@@ -6,6 +6,7 @@ import type {
   CustomDtrDayEntry,
   CustomDtrRecord,
   CustomDtrRowStatus,
+  CustomDtrTimeRandomization,
   DtrDisplayFormat,
   Employee,
   MonthOption,
@@ -27,6 +28,16 @@ import { isValidCalendarDate, normalizeExcelTime } from '../excel-import/excelDa
 
 export const MAX_CUSTOM_DTR_RANGE_DAYS = 366
 
+export const DEFAULT_CUSTOM_TIME_RANDOMIZATION: CustomDtrTimeRandomization = {
+  enabled: false,
+  defaultArrival: '08:00',
+  arrivalVarianceMinutes: 15,
+  defaultDeparture: '17:00',
+  departureVarianceMinutes: 15,
+  minWorkingHours: 8,
+  maxWorkingHours: 9,
+}
+
 export const DEFAULT_CUSTOM_AUTO_SCHEDULE: CustomDtrAutoSchedule = {
   simpleTimeIn: '08:00',
   simpleTimeOut: '17:00',
@@ -36,6 +47,7 @@ export const DEFAULT_CUSTOM_AUTO_SCHEDULE: CustomDtrAutoSchedule = {
   pmDeparture: '17:00',
   workingDays: [1, 2, 3, 4, 5],
   excludedDates: [],
+  randomization: DEFAULT_CUSTOM_TIME_RANDOMIZATION,
 }
 
 export const CUSTOM_WEEKDAY_OPTIONS: Array<{ value: number; label: string; shortLabel: string }> = [
@@ -506,6 +518,194 @@ export function generateCustomDtrRows(
   })
 }
 
+interface AutoAttendanceSlots {
+  amArrival: string
+  amDeparture: string
+  pmArrival: string
+  pmDeparture: string
+}
+
+function resolveTimeRandomization(
+  randomization?: CustomDtrTimeRandomization,
+): CustomDtrTimeRandomization {
+  return { ...DEFAULT_CUSTOM_TIME_RANDOMIZATION, ...randomization }
+}
+
+function formatMinutesAsTime(totalMinutes: number): string {
+  const normalized = ((totalMinutes % 1440) + 1440) % 1440
+  return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`
+}
+
+function getBaseAutoSlots(
+  format: DtrDisplayFormat,
+  schedule: CustomDtrAutoSchedule,
+): AutoAttendanceSlots {
+  if (format === 'simple') {
+    return {
+      amArrival: schedule.simpleTimeIn,
+      amDeparture: '',
+      pmArrival: '',
+      pmDeparture: schedule.simpleTimeOut,
+    }
+  }
+  if (format === 'morning_only') {
+    return {
+      amArrival: schedule.amArrival,
+      amDeparture: schedule.amDeparture,
+      pmArrival: '',
+      pmDeparture: '',
+    }
+  }
+  if (format === 'afternoon_only') {
+    return {
+      amArrival: '',
+      amDeparture: '',
+      pmArrival: schedule.pmArrival,
+      pmDeparture: schedule.pmDeparture,
+    }
+  }
+  return {
+    amArrival: schedule.amArrival,
+    amDeparture: schedule.amDeparture,
+    pmArrival: schedule.pmArrival,
+    pmDeparture: schedule.pmDeparture,
+  }
+}
+
+function buildRandomizedAutoSlots(
+  format: DtrDisplayFormat,
+  schedule: CustomDtrAutoSchedule,
+  randomization: CustomDtrTimeRandomization,
+  random: () => number,
+): AutoAttendanceSlots | null {
+  const arrival = parseTimeMinutes(randomization.defaultArrival)
+  const departure = parseTimeMinutes(randomization.defaultDeparture)
+  if (arrival === null || departure === null || departure <= arrival) return null
+
+  const arrivalOffset = -Math.floor(random() * (randomization.arrivalVarianceMinutes + 1))
+  const departureOffset = Math.floor(random() * (randomization.departureVarianceMinutes + 1))
+  const timeIn = formatMinutesAsTime(arrival + arrivalOffset)
+  const timeOut = formatMinutesAsTime(departure + departureOffset)
+  const base = getBaseAutoSlots(format, schedule)
+
+  if (format === 'simple') {
+    return { amArrival: timeIn, amDeparture: '', pmArrival: '', pmDeparture: timeOut }
+  }
+  if (format === 'morning_only') {
+    return { amArrival: timeIn, amDeparture: timeOut, pmArrival: '', pmDeparture: '' }
+  }
+  if (format === 'afternoon_only') {
+    return { amArrival: '', amDeparture: '', pmArrival: timeIn, pmDeparture: timeOut }
+  }
+  return {
+    amArrival: timeIn,
+    amDeparture: base.amDeparture,
+    pmArrival: base.pmArrival,
+    pmDeparture: timeOut,
+  }
+}
+
+function validateTimeRandomization(
+  format: DtrDisplayFormat,
+  schedule: CustomDtrAutoSchedule,
+  lunchBreakEnabled: boolean,
+  lunchStart: string,
+  lunchEnd: string,
+  randomization: CustomDtrTimeRandomization,
+  errors: string[],
+): void {
+  if (!randomization.enabled) return
+
+  const arrival = parseSlotTime(randomization.defaultArrival, 'Default Arrival Time')
+  const departure = parseSlotTime(randomization.defaultDeparture, 'Default Departure Time')
+  if (arrival.empty) errors.push('Default Arrival Time is required when randomization is enabled.')
+  else if (arrival.error) errors.push(arrival.error)
+  if (departure.empty) errors.push('Default Departure Time is required when randomization is enabled.')
+  else if (departure.error) errors.push(departure.error)
+
+  const minuteFields: Array<[string, number]> = [
+    ['Arrival Variation Range', randomization.arrivalVarianceMinutes],
+    ['Departure Variation Range', randomization.departureVarianceMinutes],
+  ]
+  for (const [label, value] of minuteFields) {
+    if (!Number.isInteger(value) || value < 0) {
+      errors.push(`${label} must be a non-negative whole number of minutes.`)
+    }
+  }
+
+  const minHours = randomization.minWorkingHours
+  const maxHours = randomization.maxWorkingHours
+  const hoursValid = Number.isFinite(minHours) && Number.isFinite(maxHours) && minHours > 0 && maxHours > 0
+  if (!hoursValid) {
+    errors.push('Minimum and Maximum Working Hours must be greater than 0.')
+  } else if (minHours > maxHours) {
+    errors.push('Minimum Working Hours cannot exceed Maximum Working Hours.')
+  }
+
+  if (
+    arrival.minutes === undefined ||
+    departure.minutes === undefined ||
+    !Number.isInteger(randomization.arrivalVarianceMinutes) ||
+    randomization.arrivalVarianceMinutes < 0 ||
+    !Number.isInteger(randomization.departureVarianceMinutes) ||
+    randomization.departureVarianceMinutes < 0 ||
+    !hoursValid ||
+    minHours > maxHours
+  ) {
+    return
+  }
+
+  const earliestIn = arrival.minutes - randomization.arrivalVarianceMinutes
+  const latestIn = arrival.minutes
+  const earliestOut = departure.minutes
+  const latestOut = earliestOut + randomization.departureVarianceMinutes
+  if (earliestIn < 0 || latestOut >= 1440) {
+    errors.push('Variation ranges must keep generated times within the same calendar day.')
+    return
+  }
+  if (latestOut <= earliestIn) {
+    errors.push('Reference times and variation ranges cannot produce a departure later than arrival.')
+    return
+  }
+
+  let minPossible: number
+  let maxPossible: number
+  if (format === 'simple') {
+    let minLunchOverlap = 0
+    let maxLunchOverlap = 0
+    if (lunchBreakEnabled) {
+      const lunchStartMin = parseTimeMinutes(lunchStart)
+      const lunchEndMin = parseTimeMinutes(lunchEnd)
+      if (lunchStartMin !== null && lunchEndMin !== null && lunchEndMin > lunchStartMin) {
+        minLunchOverlap = getIntervalOverlapMinutes(latestIn, earliestOut, lunchStartMin, lunchEndMin)
+        maxLunchOverlap = getIntervalOverlapMinutes(earliestIn, latestOut, lunchStartMin, lunchEndMin)
+      }
+    }
+    minPossible = earliestOut - latestIn - minLunchOverlap
+    maxPossible = latestOut - earliestIn - maxLunchOverlap
+  } else if (format === 'full_day') {
+    const amOut = parseTimeMinutes(schedule.amDeparture)
+    const pmIn = parseTimeMinutes(schedule.pmArrival)
+    if (amOut === null || pmIn === null) return
+    if (amOut <= latestIn || earliestOut <= pmIn) {
+      errors.push('Randomized times cannot keep AM and PM shifts in chronological order.')
+      return
+    }
+    minPossible = amOut - latestIn + (earliestOut - pmIn)
+    maxPossible = amOut - earliestIn + (latestOut - pmIn)
+  } else {
+    minPossible = earliestOut - latestIn
+    maxPossible = latestOut - earliestIn
+  }
+
+  if (maxPossible < minHours * 60) {
+    errors.push('Reference times and variation ranges cannot reach the minimum working hours.')
+  }
+  if (minPossible > maxHours * 60) {
+    errors.push('Reference times and variation ranges exceed the maximum working hours.')
+  }
+}
+
 export interface AutoScheduleValidationResult {
   valid: boolean
   errors: string[]
@@ -517,6 +717,7 @@ export function validateCustomAutoSchedule(
   lunchBreakEnabled: boolean,
   lunchStart: string,
   lunchEnd: string,
+  randomization?: CustomDtrTimeRandomization,
 ): AutoScheduleValidationResult {
   const errors: string[] = []
 
@@ -636,6 +837,16 @@ export function validateCustomAutoSchedule(
     }
   }
 
+  validateTimeRandomization(
+    format,
+    schedule,
+    lunchBreakEnabled,
+    lunchStart,
+    lunchEnd,
+    resolveTimeRandomization(randomization),
+    errors,
+  )
+
   return {
     valid: errors.length === 0,
     errors,
@@ -675,10 +886,14 @@ export function applyAutomaticAttendance(
     lunchEnd: string
     autoSchedule: CustomDtrAutoSchedule
     preserveManualEdits: boolean
+    random?: () => number
   },
 ): CustomDtrDayEntry[] {
   const workingDaySet = new Set(options.autoSchedule.workingDays)
   const excludedSet = new Set(options.autoSchedule.excludedDates)
+  const randomization = resolveTimeRandomization(options.autoSchedule.randomization)
+  const random = options.random ?? Math.random
+  const usedCombinations = new Set<string>()
 
   return rows.map((row) => {
     if (options.preserveManualEdits && row.isManuallyEdited) {
@@ -704,34 +919,51 @@ export function applyAutomaticAttendance(
       )
     }
 
-    const slots =
-      options.format === 'simple'
-        ? {
-            amArrival: options.autoSchedule.simpleTimeIn,
-            amDeparture: '',
-            pmArrival: '',
-            pmDeparture: options.autoSchedule.simpleTimeOut,
-          }
-        : options.format === 'morning_only'
-          ? {
-              amArrival: options.autoSchedule.amArrival,
-              amDeparture: options.autoSchedule.amDeparture,
-              pmArrival: '',
-              pmDeparture: '',
-            }
-          : options.format === 'afternoon_only'
-            ? {
-                amArrival: '',
-                amDeparture: '',
-                pmArrival: options.autoSchedule.pmArrival,
-                pmDeparture: options.autoSchedule.pmDeparture,
-              }
-            : {
-                amArrival: options.autoSchedule.amArrival,
-                amDeparture: options.autoSchedule.amDeparture,
-                pmArrival: options.autoSchedule.pmArrival,
-                pmDeparture: options.autoSchedule.pmDeparture,
-              }
+    const baseSlots = getBaseAutoSlots(options.format, options.autoSchedule)
+    let slots = baseSlots
+
+    if (randomization.enabled) {
+      const minMinutes = randomization.minWorkingHours * 60
+      const maxMinutes = randomization.maxWorkingHours * 60
+
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const candidate = buildRandomizedAutoSlots(
+          options.format,
+          options.autoSchedule,
+          randomization,
+          random,
+        )
+        if (!candidate) break
+
+        const combination = `${candidate.amArrival}|${candidate.amDeparture}|${candidate.pmArrival}|${candidate.pmDeparture}`
+        if (usedCombinations.has(combination)) continue
+
+        const evaluated = evaluateCustomDtrRow(
+          {
+            ...row,
+            ...candidate,
+            remarks: '',
+            entrySource: 'auto',
+            isManuallyEdited: false,
+          },
+          options,
+        )
+        if (evaluated.status !== 'complete' || evaluated.workedHours === null) continue
+
+        const workedMinutes = evaluated.workedHours * 60
+        if (workedMinutes < minMinutes - 0.01 || workedMinutes > maxMinutes + 0.01) continue
+
+        usedCombinations.add(combination)
+        slots = candidate
+        break
+      }
+
+      if (slots === baseSlots) {
+        slots =
+          buildRandomizedAutoSlots(options.format, options.autoSchedule, randomization, () => 0) ??
+          baseSlots
+      }
+    }
 
     return evaluateCustomDtrRow(
       {

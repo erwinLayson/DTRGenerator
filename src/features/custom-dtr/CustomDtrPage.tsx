@@ -70,6 +70,7 @@ import {
   countManuallyEditedRows,
   CUSTOM_WEEKDAY_OPTIONS,
   DEFAULT_CUSTOM_AUTO_SCHEDULE,
+  DEFAULT_CUSTOM_TIME_RANDOMIZATION,
   extractMonthsInRange,
   generateCustomDtrRows,
   getRowStatusLabel,
@@ -174,6 +175,8 @@ export function CustomDtrPage({ embedded = false }: CustomDtrPageProps = {}) {
   const [monthFilter, setMonthFilter] = useState<string>('ALL')
   const [onlyLoggedOrFlagged, setOnlyLoggedOrFlagged] = useState(false)
 
+  const randomization = autoSchedule.randomization ?? DEFAULT_CUSTOM_TIME_RANDOMIZATION
+
   const rangeValidation = useMemo(
     () =>
       validateCustomDateRange({
@@ -196,6 +199,7 @@ export function CustomDtrPage({ embedded = false }: CustomDtrPageProps = {}) {
         lunchBreakEnabled,
         lunchStart,
         lunchEnd,
+        autoSchedule.randomization,
       ),
     [format, autoSchedule, lunchBreakEnabled, lunchStart, lunchEnd],
   )
@@ -1371,6 +1375,170 @@ export function CustomDtrPage({ embedded = false }: CustomDtrPageProps = {}) {
                     ) : null}
                   </div>
                 )}
+
+                {/* Randomized Time-In / Time-Out */}
+                <div className="border-t border-slate-200 pt-3">
+                  <label className="inline-flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={randomization.enabled}
+                      onChange={(e) =>
+                        updateAutoScheduleState({
+                          randomization: { ...randomization, enabled: e.target.checked },
+                        })
+                      }
+                      className="h-3.5 w-3.5 rounded border-slate-300 cursor-pointer"
+                    />
+                    <span>Randomize Time-In and Time-Out</span>
+                    <InfoTooltip
+                      label="About Randomized Times"
+                      content="Each working day receives a different arrival and departure time within the configured variation ranges. Arrival may be up to the arrival range minutes earlier than the reference time, and departure up to the departure range minutes later, so generated days have zero undertime. Generated days must still satisfy the minimum and maximum working hours."
+                    />
+                  </label>
+
+                  {randomization.enabled ? (
+                    <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label
+                          htmlFor="random-default-arrival"
+                          className="block text-[11px] font-medium text-slate-700"
+                        >
+                          Default Arrival Time
+                        </label>
+                        <input
+                          id="random-default-arrival"
+                          type="time"
+                          value={randomization.defaultArrival}
+                          onChange={(e) =>
+                            updateAutoScheduleState({
+                              randomization: { ...randomization, defaultArrival: e.target.value },
+                            })
+                          }
+                          className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="random-arrival-variance"
+                          className="block text-[11px] font-medium text-slate-700"
+                        >
+                          Arrival Variation Range (Minutes)
+                        </label>
+                        <input
+                          id="random-arrival-variance"
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={randomization.arrivalVarianceMinutes}
+                          onChange={(e) =>
+                            updateAutoScheduleState({
+                              randomization: {
+                                ...randomization,
+                                arrivalVarianceMinutes: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="random-default-departure"
+                          className="block text-[11px] font-medium text-slate-700"
+                        >
+                          Default Departure Time
+                        </label>
+                        <input
+                          id="random-default-departure"
+                          type="time"
+                          value={randomization.defaultDeparture}
+                          onChange={(e) =>
+                            updateAutoScheduleState({
+                              randomization: { ...randomization, defaultDeparture: e.target.value },
+                            })
+                          }
+                          className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="random-departure-variance"
+                          className="block text-[11px] font-medium text-slate-700"
+                        >
+                          Departure Variation Range (Minutes)
+                        </label>
+                        <input
+                          id="random-departure-variance"
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={randomization.departureVarianceMinutes}
+                          onChange={(e) =>
+                            updateAutoScheduleState({
+                              randomization: {
+                                ...randomization,
+                                departureVarianceMinutes: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="random-min-hours"
+                          className="block text-[11px] font-medium text-slate-700"
+                        >
+                          Minimum Working Hours
+                        </label>
+                        <input
+                          id="random-min-hours"
+                          type="number"
+                          min={0}
+                          step={0.25}
+                          value={randomization.minWorkingHours}
+                          onChange={(e) =>
+                            updateAutoScheduleState({
+                              randomization: {
+                                ...randomization,
+                                minWorkingHours: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="random-max-hours"
+                          className="block text-[11px] font-medium text-slate-700"
+                        >
+                          Maximum Working Hours
+                        </label>
+                        <input
+                          id="random-max-hours"
+                          type="number"
+                          min={0}
+                          step={0.25}
+                          value={randomization.maxWorkingHours}
+                          onChange={(e) =>
+                            updateAutoScheduleState({
+                              randomization: {
+                                ...randomization,
+                                maxWorkingHours: Number(e.target.value),
+                              },
+                            })
+                          }
+                          className="mt-1 block w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Disabled: every working day uses the same expected times configured above.
+                    </p>
+                  )}
+                </div>
 
                 {/* Working Days & Excluded Holidays */}
                 <div className="grid gap-4 border-t border-slate-200 pt-3 lg:grid-cols-2">
