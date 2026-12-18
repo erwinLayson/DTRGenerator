@@ -83,6 +83,14 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
     metaRow: {
       marginTop: s.metaMarginTop,
       flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: isSideBySide ? 4 : 8,
+    },
+    metaLeft: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
       alignItems: 'flex-end',
       gap: 5,
     },
@@ -93,6 +101,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
     },
     monthLine: {
       flex: 1,
+      minWidth: 0,
       borderBottomWidth: 1,
       borderBottomColor: '#0f172a',
       paddingHorizontal: 4,
@@ -102,14 +111,6 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
     },
     scheduleRow: {
       marginTop: s.scheduleMarginTop,
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'flex-start',
-      gap: isSideBySide ? 6 : 10,
-    },
-    scheduleLabelWrap: {
-      flex: 1,
-      minWidth: 0,
     },
     scheduleLabelItalic: {
       fontSize: t.schedule,
@@ -118,7 +119,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
     },
     scheduleRight: {
       flexShrink: 0,
-      minWidth: isSideBySide ? 118 : 165,
+      minWidth: isSideBySide ? 92 : 130,
       alignItems: 'stretch',
       gap: 1.5,
     },
@@ -128,7 +129,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       gap: 3,
     },
     schedulePrefixItalic: {
-      width: isSideBySide ? 42 : 56,
+      width: isSideBySide ? 40 : 54,
       fontSize: t.schedule,
       fontStyle: 'italic',
       color: '#334155',
@@ -363,15 +364,9 @@ export function CscForm48PdfSheetContent({ doc, styles }: CscForm48PdfSheetConte
       </View>
 
       <View style={styles.metaRow}>
-        <Text style={styles.metaLabelItalic}>For the month of</Text>
-        <Text style={styles.monthLine}>{doc.monthLabel}</Text>
-      </View>
-
-      <View style={styles.scheduleRow}>
-        <View style={styles.scheduleLabelWrap}>
-          <Text style={styles.scheduleLabelItalic}>
-            Official hours for arrival and departure
-          </Text>
+        <View style={styles.metaLeft}>
+          <Text style={styles.metaLabelItalic}>For the month of</Text>
+          <Text style={styles.monthLine}>{doc.monthLabel}</Text>
         </View>
         <View style={styles.scheduleRight}>
           <View style={styles.scheduleLineRow}>
@@ -383,6 +378,10 @@ export function CscForm48PdfSheetContent({ doc, styles }: CscForm48PdfSheetConte
             <Text style={styles.scheduleValueLine}>{'\u00A0'}</Text>
           </View>
         </View>
+      </View>
+
+      <View style={styles.scheduleRow}>
+        <Text style={styles.scheduleLabelItalic}>Official hours for arrival and departure</Text>
       </View>
 
       <View style={styles.table}>
@@ -485,7 +484,7 @@ export function CscForm48PdfSheetContent({ doc, styles }: CscForm48PdfSheetConte
 
       <View style={styles.sigContainer}>
         <View style={styles.sigBox}>
-          <Text style={styles.sigLine}> </Text>
+          <Text style={styles.sigLine}>{doc.employee.name.toUpperCase()}</Text>
         </View>
       </View>
 

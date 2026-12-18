@@ -78,34 +78,30 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
               : 'mt-3 space-y-1.5 text-[11px]'
           }
         >
-          <div className="flex items-baseline gap-2">
-            <span className="shrink-0 italic text-slate-700">For the month of</span>
-            <span
-              className={
-                isCompact
-                  ? 'min-w-0 flex-1 border-b border-slate-900 px-1.5 font-semibold'
-                  : 'min-w-[180px] flex-1 border-b border-slate-900 px-2 font-semibold'
-              }
-            >
-              {doc.monthLabel}
-            </span>
-          </div>
-
           <div
             className={
               isCompact
-                ? 'flex flex-row items-baseline justify-between gap-2'
-                : 'flex flex-row items-baseline justify-between gap-4'
+                ? 'flex items-baseline justify-between gap-2'
+                : 'flex items-baseline justify-between gap-4'
             }
           >
-            <span className="min-w-0 flex-1 italic leading-snug text-slate-700">
-              Official hours for arrival and departure
-            </span>
+            <div className="flex min-w-0 items-baseline gap-2">
+              <span className="shrink-0 italic text-slate-700">For the month of</span>
+              <span
+                className={
+                  isCompact
+                    ? 'min-w-[80px] flex-1 border-b border-slate-900 px-1.5 font-semibold'
+                    : 'min-w-[150px] flex-1 border-b border-slate-900 px-2 font-semibold'
+                }
+              >
+                {doc.monthLabel}
+              </span>
+            </div>
             <div
               className={
                 isCompact
-                  ? 'grid shrink-0 grid-cols-[auto_minmax(96px,1fr)] items-baseline gap-x-1.5 gap-y-0.5'
-                  : 'grid shrink-0 grid-cols-[auto_minmax(130px,1fr)] items-baseline gap-x-2 gap-y-0.5'
+                  ? 'grid shrink-0 grid-cols-[auto_minmax(80px,1fr)] items-baseline gap-x-1.5 gap-y-0.5'
+                  : 'grid shrink-0 grid-cols-[auto_minmax(120px,1fr)] items-baseline gap-x-2 gap-y-0.5'
               }
             >
               <span className="italic text-slate-700">Regular days:</span>
@@ -115,6 +111,10 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
               <span className="italic text-slate-700">Saturdays:</span>
               <span className="border-b border-slate-700 px-1">&nbsp;</span>
             </div>
+          </div>
+
+          <div className="italic leading-snug text-slate-700">
+            Official hours for arrival and departure
           </div>
         </div>
 
@@ -272,8 +272,8 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
         {/* Employee Signature */}
         <div className={isCompact ? 'mt-3 flex justify-end' : 'mt-5 flex justify-end'}>
           <div className={isCompact ? 'w-44 text-center' : 'w-60 text-center'}>
-            <div className="border-b border-slate-900 pb-0.5 text-[11px] font-medium">
-              &nbsp;
+            <div className="border-b border-slate-900 pb-0.5 text-[11px] font-medium uppercase">
+              {doc.employee.name}
             </div>
           </div>
         </div>
