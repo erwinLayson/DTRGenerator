@@ -107,7 +107,9 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
               }
             >
               <span className="italic text-slate-700">Regular days:</span>
-              <span className="border-b border-slate-700 px-1 text-center font-bold tabular-nums whitespace-nowrap">
+              <span
+                className={`border-b border-slate-700 px-1 text-center font-bold tabular-nums whitespace-nowrap ${isCompact ? 'min-w-[92px]' : 'min-w-[120px]'}`}
+              >
                 {regularScheduleText}
               </span>
               <span className="italic text-slate-700">Saturdays:</span>
@@ -164,7 +166,9 @@ export const CscForm48Sheet = forwardRef<HTMLDivElement, CscForm48SheetProps>(
                 rowSpan={2}
                 className={`border border-slate-900 ${isCompact ? 'px-0.5 py-0.5 leading-tight' : 'px-1 py-1'} font-bold`}
               >
-                Total Hours
+                Total
+                <br />
+                Hours
               </th>
             </tr>
             <tr

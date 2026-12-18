@@ -21,6 +21,7 @@ import {
 function createLayoutStyles(preset: DtrPdfLayoutPreset) {
   const { typography: t, spacing: s, columnWidths: w } = preset
   const isSideBySide = preset.id === 'side_by_side'
+  const scheduleValueWidth = Math.ceil(24 * t.schedule * 0.62) + 8
 
   return StyleSheet.create({
     page: {
@@ -122,7 +123,7 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
     },
     scheduleRight: {
       flexShrink: 0,
-      minWidth: isSideBySide ? 128 : 180,
+      minWidth: (isSideBySide ? 40 : 54) + 3 + scheduleValueWidth,
       alignItems: 'stretch',
       gap: 1.5,
     },
@@ -138,11 +139,11 @@ function createLayoutStyles(preset: DtrPdfLayoutPreset) {
       color: '#334155',
     },
     scheduleValueLine: {
-      flex: 1,
+      width: scheduleValueWidth,
+      flexShrink: 0,
       fontSize: t.schedule,
       color: '#0f172a',
       fontWeight: CSC_FORM_48_FONT_WEIGHT.bold,
-      whiteSpace: 'nowrap',
       textAlign: 'center',
       borderBottomWidth: 0.75,
       borderBottomColor: '#334155',
@@ -423,7 +424,7 @@ export function CscForm48PdfSheetContent({ doc, styles }: CscForm48PdfSheetConte
           </View>
 
           <View style={styles.colTotalHours}>
-            <Text style={styles.totalHoursHeaderText}>Total Hours</Text>
+            <Text style={styles.totalHoursHeaderText}>Total{'\n'}Hours</Text>
           </View>
         </View>
 
